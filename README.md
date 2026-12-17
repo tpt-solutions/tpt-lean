@@ -35,7 +35,7 @@ object) or `--ndjson` (one record per line). The binaries are `tpt-lean` and `tl
 | `docgen [--out DIR]` | documentation from the sources |
 | `ci [--json\|--sarif]` | run the project checks as one CI job |
 | `bisect --good REV --bad REV` | first failing git commit |
-| `drift [--from REV] [--to REV]` | declarations that gained `sorry`/`admit` between git revisions (exit 1 if any) |
+| `drift [--from REV] [--to REV] [--statements]` | declarations that gained `sorry`/`admit` between git revisions, and with `--statements`, statements that gained a hypothesis (exit 1 if any) |
 | `repair FILE [--apply]` | close `sorry`/`admit` with tactics Lean verifies; dry run unless `--apply` |
 | `demo [DIR]` | scaffold a sample project and show what `repair` closes |
 | `clean` | `lake clean` |

@@ -144,7 +144,7 @@ Crate: `tpt-lean-adapter`
 - [x] Controlled `lean` invocation (typed options only)
 - [x] Output parsing into structured diagnostics (severity, file, line, col, message)
 - [x] Process runner enforcing timeout, memory limit (where supported), cancellation, output size limit, env sanitization (memory limit by sampling watchdog over the process tree; timeout/cancel kill the whole tree)
-- [ ] Windows process handling (job objects for kill/limit) and POSIX equivalents. Open: needs `unsafe`, which the workspace forbids. See `docs/decisions.md`.
+- [ ] Windows process handling (job objects for kill/limit) and POSIX equivalents. Decided (`docs/decisions.md`): keep the sampling watchdog and the workspace's `unsafe` ban; job objects are not built.
 - [x] No arbitrary shell execution anywhere (test for it)
 
 ### Level 2 — LSP integration
@@ -173,7 +173,7 @@ Crate: `tpt-lean-adapter`
 - [x] Token budgeting for context pack (`--max-tokens`, with a `truncated` flag)
 - [x] Type-shaped search (`--type`): declarations whose sidecar type contains every identifier of the pattern as a whole token; verified end to end with Lean 4.36.0 (goal-based search `--goal-at` is also done)
 - [x] `fmt --verify`
-- [ ] Cached diagnostics / safe cached goals in index. Open design question (the file hash does not cover imports). See `docs/decisions.md`.
+- [ ] Cached diagnostics / safe cached goals in index. Decided (`docs/decisions.md`): key on the import closure before wiring into `check`. Not wired, so nothing uses the cache yet.
 - [x] Integration tests against current + previous stable Lean (v4.36.0 and v4.35.0: the full suite passes on both locally; CI job `lean-integration` runs both, not verified on GitHub)
 - [x] Context pack perf target (p50 < 100 ms, p95 < 500 ms excl. elaboration): through the server's warm session, p50 1 ms for repeated text and p50 231 ms / p95 234 ms after an edit (10 edits). The first call starts Lean and took 4.7-6.0 s; the CLI starts Lean on every call (7-9 s). Measured by `crates/tpt-lean-server/tests/bench.rs`.
 
@@ -272,7 +272,7 @@ Crate: `tpt-lean-build`
 - [x] `tpt-lean clean`
 - [x] `tpt-lean cache status`
 - [x] `tpt-lean cache prune`
-- [ ] Cache-hit overhead < 200 ms (tpt-lean's own key work is about 1 ms; Lake itself takes about 1.1 s to do nothing here, so the target needs Lake skipped on a hit, which the design does not do). Separately, a full build through tpt-lean is about 2.5 times slower than `lake build` from a shell (see CHANGELOG, Known); the mechanism is not yet known.
+- [ ] Cache-hit overhead < 200 ms (tpt-lean's own key work is about 1 ms; Lake itself takes about 1.1 s to do nothing here). Decided (`docs/decisions.md`): Lake still runs on a hit, so this target is not met by design. A separate note: a full build through tpt-lean is about 2.5 times slower than `lake build` from a shell (see CHANGELOG, Known); the mechanism is not yet known.
 - [ ] Better logs and diagnostics
 - [x] Wire `build.*` into server and MCP (server `build.run`/`build.cancel`/`build.status`; MCP `tpt_lean_build_project`)
 - [x] Tests for cache correctness/invalidation
@@ -310,7 +310,7 @@ Crates: `tpt-lean-profile`, `tpt-lean-lsp`, `tpt-lean-docgen`
 - [x] Editor setup docs (VS Code, Neovim, Emacs, Helix) (`docs/editors.md`; settings not yet tried in each editor)
 
 ### tpt-lean-docgen
-- [ ] Input from indexed sources, sidecar JSON, LSP symbols
+- [ ] Input from indexed sources, sidecar JSON, LSP symbols. Done: indexed sources (`docgen --from-index`) and sidecar JSON (`--from-sidecar`). Open: LSP symbols.
 - [x] Static HTML output
 - [x] Local search index
 - [x] Dark mode
@@ -332,7 +332,7 @@ Crates: `tpt-lean-profile`, `tpt-lean-lsp`, `tpt-lean-docgen`
 - [x] `imports --suggest "<query>"`
 - [x] `imports --minimize <file>`
 - [x] Import dependency cost / compile-time estimate: `imports --cost --timed` (Phase 10). No prediction without running Lean.
-- [ ] `tpt-lean bisect`: commits, imports and flags axes done (Phase 10). Open: dependency versions and Mathlib updates.
+- [x] `tpt-lean bisect`: commits, imports, flags and deps axes done. `--axis deps` bisects `lake-manifest.json` and `lean-toolchain` changes with the source held fixed, which covers Mathlib updates. Not run against a real Mathlib build (hours); tested with a stand-in check.
 - [x] `tpt-lean ci --json --sarif`
 - [x] SARIF output + schema validation (`scripts/validate-sarif.py` checks output against the official OASIS 2.1.0 schema, downloaded on demand; not run in CI)
 - [x] Machine-readable failure summaries, cache stats in CI output (cache stats are the build cache's hit/miss and entry count; cache hits never skip the build)
@@ -379,7 +379,7 @@ Crate: `tpt-lean-wasm`
 - [x] Every feature has a JSON output mode
 - [x] Every path from API/MCP is checked against workspace roots (no API layer yet; WorkspaceRoot exists)
 - [x] No arbitrary shell execution; commands built from typed options only
-- [ ] Every Lean process has timeout, memory limit (where supported), cancellation, output limit, sanitized env. Open: the LSP client has no memory cap (needs `unsafe`; `docs/decisions.md`).
+- [ ] Every Lean process has timeout, memory limit (where supported), cancellation, output limit, sanitized env. Decided (`docs/decisions.md`): the LSP client has no memory cap; the watchdog is the limit.
 - [x] Index and cache treated as acceleration only; Lean is the source of truth
 - [x] No Apache-only (or other disallowed) dependency in the tree
 - [x] Unit, golden, integration, FFI, and MCP/API schema tests in place (spec section 17) (unit and golden present; no Lean integration, FFI or MCP tests)
@@ -428,10 +428,10 @@ Crate: `tpt-lean-wasm`
 - [x] Generated TypeScript client from `crates/tpt-lean-server/schemas`: `scripts/gen-ts-client.py`, output `clients/typescript/tpt-lean-api.ts`, CI job `clients` (Phase 12).
 
 ### Explicitly open, not doable in this environment
-- [ ] Cache-hit build under 200 ms. Design decision: Lake still runs on a hit (`docs/decisions.md`).
+- [ ] Cache-hit build under 200 ms. Decided (`docs/decisions.md`): Lake still runs on a hit, so this is not met by design.
 - [ ] Go cgo FFI test. Needs a MinGW-compatible toolchain; only clang with the MSVC import library is available here.
 - [x] CI green on Windows, Linux and macOS. Verified on GitHub: run 49946054637 (`3a39f90`), all nine jobs succeeded.
-- [ ] Windows job objects for process limits (workspace forbids `unsafe`). Decision recorded in `docs/decisions.md`.
+- [ ] Windows job objects for process limits (workspace forbids `unsafe`). Decided (`docs/decisions.md`): not built.
 
 ---
 
@@ -445,14 +445,14 @@ Crate: `tpt-lean-wasm`
 - [x] `tpt-lean init <dir> --ci`: writes `.github/workflows/lean.yml`, which calls `tpt-solutions/tpt-lean@v0.1.0` (`CI_ACTION_TAG`). With `--mathlib` it installs elan and runs `lake exe cache get` before the action. Both outputs parse as YAML and are tested. The workflow cannot run until `v0.1.0` is published.
 - [x] Review ideas recorded under "Ideas" above.
 - [x] Full workspace test run with Lean 4.36.0 passes; `fmt --check` and clippy `-D warnings` pass on the touched crates.
-- [ ] CI cache stats: real per-file hits. Partly done: CI reports `modules_rebuilt` from Lake's `Built` lines. Per-file hits are not observable from Lake's output (it prints nothing for skipped modules).
+- [x] CI cache stats: real per-file hits. `ci` snapshots the `.olean` files under `.lake` before and after `lake build`; a module whose `.olean` was rewritten is rebuilt, and one whose `.olean` is unchanged is reused. Verified on a demo project (first run 2 rebuilt; second 2 reused; after editing one module, 1 rebuilt and 1 reused).
 - [x] `Error::not_implemented` constructor removed (no callers).
 - [x] Test setup check: `scripts/dev-check.sh` and `scripts/dev-check.ps1` check cargo, lean and ELAN_HOME before running fmt, clippy and tests (Phase 12).
 - [ ] Adoption: publish a first tagged release so the release workflow, install scripts and package manifests are exercised (none has run on GitHub yet).
 - [x] Adoption: doctor checks that the `lean` found on PATH matches `lean-toolchain` and the sidecar build, with the fix command printed (done, Phase 11)
 
 ### Ideas (proposed, not started)
-- [x] Verified repair loop: `tpt-lean repair FILE` tries tactics at each `sorry`/`admit` and keeps those Lean accepts (done, Phase 12). Uses a plain `lean` run per candidate, not the warm session; `simp?`/`exact?` are not tried.
+- [x] Verified repair loop: `tpt-lean repair FILE` tries tactics at each `sorry`/`admit` and keeps those Lean accepts (done, Phase 12). Candidates use the warm session by default; `simp?`/`exact?` are tried too.
 - [x] Proof-drift report: `tpt-lean drift --from REV --to REV` lists declarations whose `sorry`/`admit` count changed (done, Phase 12). Goals are not compared.
 - [ ] First tagged release (`v0.1.0`): exercises the release workflow, install scripts, and Homebrew/Scoop/winget manifests, none of which has run on GitHub.
 - [x] `init --ci`: generate a GitHub Actions workflow for the new project (done, Phase 11)
@@ -465,9 +465,9 @@ Crate: `tpt-lean-wasm`
 - [x] `repair` (`crates/tpt-lean-tools/src/repair.rs`): accepts a candidate only if Lean reports no new errors, no new `sorry` warnings and fewer `sorry`/`admit` tokens. Tested against real Lean 4.36.0 (`closes_a_trivial_hole_and_keeps_the_rest`).
 - [x] `demo` and `init --devcontainer` (CLI). Devcontainer JSON is tested for validity.
 - [x] `doctor` checks the Lean version from the project directory (Phase 11).
-- [ ] `repair` is slow: one `lean` run per candidate. `demo` (nine runs) took about 18 s on this Windows machine, so roughly 2 s each. The warm session in `tpt-lean-adapter` would cut this (open).
+- [x] `repair` is slow: one `lean` run per candidate. Done: candidates use a warm `lake serve` session by default (about 0.2 s per candidate after about 10 s of startup on the demo, against about 2 s per run); `--cold` restores per-run checks. Falls back to per-run checks if the session fails; a test checks that the session stays warm.
 - [ ] `repair` goal comparison. `simp?` and `exact?` are done (the suggested tactic is verified and written); comparing goals is not.
-- [ ] `drift` flags weakened statements. Open: needs the sidecar's declaration types to compare statements; text comparison is not meaningful.
+- [x] `drift` flags weakened statements. `drift --statements` compares Lean's elaborated statements per declaration: a gained hypothesis is weakened; a changed conclusion or hypotheses are listed for review. This is a syntactic check, not a proof that the new statement is weaker, and it elaborates each changed file twice.
 - [ ] The devcontainer and CI workflow reference `v0.1.0`, which is not tagged yet (tagging deferred by the maintainer).
 
 ## Phase 13 — Remaining items pass

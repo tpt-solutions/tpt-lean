@@ -20,6 +20,7 @@ A recommendation is not a decision: nothing here is implemented unless it says s
 ## Needs a maintainer decision
 
 ### Windows job objects and LSP memory cap (todo: process limits)
+- **Decision:** option (a), the recommendation. The sampling watchdog stays; no job objects and no `unsafe`.
 - **Found:** Windows process limits need job objects, which need `unsafe` FFI. The workspace sets
   `unsafe_code = "forbid"`.
 - **Options:** (a) keep the policy and keep the sampling watchdog (current behaviour); (b) allow
@@ -28,6 +29,7 @@ A recommendation is not a decision: nothing here is implemented unless it says s
   the process tree on timeout and memory overrun, just later.
 
 ### Cache-hit build under 200 ms
+- **Decision:** option (a), the recommendation. Lake still runs on a hit, so the 200 ms target is not met by design.
 - **Found:** a cache hit still runs Lake (about 1.1 s here). Skipping Lake on a hit would mean
   trusting the cache key over Lake's own dependency tracking.
 - **Options:** (a) keep Lake as the authority and accept the time; (b) skip Lake when the key
@@ -35,6 +37,7 @@ A recommendation is not a decision: nothing here is implemented unless it says s
 - **Recommendation:** (a). The project's rule is that Lean stays the source of truth.
 
 ### Cached diagnostics and goals in the index
+- **Decision:** key the cache on the import closure, the recommendation, when it is wired into `check`. It is not wired, so the cache is not used yet.
 - **Found:** the index stores diagnostics per file hash, but a file's hash does not cover its
   imports, so a cached diagnostic can be stale after an imported file changes.
 - **Options:** key the cache on the import closure (as the build cache does), or leave it unused.
@@ -48,6 +51,7 @@ A recommendation is not a decision: nothing here is implemented unless it says s
 - **Blocked in this environment:** marketplace, crates.io and npm accounts.
 
 ### Validating MCP messages against the official schema
+- **Status:** not decided. The recommendation is to vendor the schema under whichever of MIT or Apache-2.0 the maintainer chooses; that choice is not made here, so nothing is vendored.
 - **Found:** the official MCP schema (`schema/2025-06-18/schema.json` in modelcontextprotocol/modelcontextprotocol) is reachable. Its LICENSE says the project is moving from MIT to Apache-2.0, and new contributions are Apache-2.0. Other MCP-related files may still be MIT.
 - **Options:** (a) vendor the schema under `crates/tpt-lean-mcp/tests/` with its LICENSE and a NOTICE line, then validate in tests with a validator crate (`jsonschema` is MIT, so it passes `deny.toml`); (b) validate against a schema file fetched only in a manual check, not in the test suite.
 - **Recommendation:** (a), vendoring the 2025-06-18 version under whichever of MIT or Apache-2.0 the maintainer picks. The schema is data, not code, but the choice of license is yours to make.

@@ -249,26 +249,41 @@ These commands run Lean or Lake.
   The module must be built (`lake build`). The sidecar reports no imports or source lines, so the
   site shows no import graph for that module, its declarations have no line numbers, and the source
   page is shown only when the module's `.lean` file exists. `--include-deps` is refused with it.
+  `docgen --from-index` documents from the project index instead: it refreshes the index (unchanged
+  files are skipped), then builds the site from the stored modules, symbols and imports without
+  parsing the sources again. Declaration signatures are `kind name`, since the index does not store
+  headers. The result matches the source parser's names, kinds, lines, docstrings and imports.
 - `ci [--json] [--sarif] [--timeout S]`: builds the project, collects the diagnostics, and reports
   the result. `--json` prints the CI report; `--sarif` prints a SARIF 2.1.0 log for code-scanning
   tools. Exit 1 when the build failed. `scripts/validate-sarif.py` checks the SARIF output against
   the official schema.
-- `drift [--from REV] [--to REV]`: lists the declarations whose `sorry` or `admit` count went up
-  (`weakened`) or down (`improved`) between two git revisions, for `.lean` files that changed.
-  Defaults to `HEAD~1` to `HEAD`. Reads the revisions with `git show`, so the working tree is not
-  touched. Exit 1 when any declaration gained an unfinished proof. The count is textual, so it
-  does not see `sorry` introduced by a macro, and it does not compare statements. Revisions must be
-  plain names (no leading `-`).
+- `drift [--from REV] [--to REV] [--statements] [--exe PATH] [--timeout S]`: lists the declarations
+  whose `sorry` or `admit` count went up (`weakened`) or down (`improved`) between two git
+  revisions, for `.lean` files that changed. Defaults to `HEAD~1` to `HEAD`. Reads the revisions
+  with `git show`, so the working tree is not touched. Exit 1 when any declaration gained an
+  unfinished proof. The count is textual, so it does not see `sorry` introduced by a macro.
+  Revisions must be plain names (no leading `-`).
+  - `--statements` also compares Lean's statements (the sidecar's `statements` mode, so the exe is
+    `--exe` or `TPT_LEAN_SIDECAR`). Each changed file is elaborated at both revisions. A declaration
+    that gained a hypothesis is `weakened` and makes the check fail. A changed conclusion, changed
+    hypotheses, or a removed declaration is listed for review and does not fail it. A changed file
+    that cannot be elaborated at one revision is listed as not compared, and that also fails the
+    check, because its statements were not checked. Each changed file takes two sidecar runs, so
+    this is slower than the textual check.
+
 - `repair FILE [--tactic T]... [--apply] [--timeout S]`: for each `sorry` or `admit` in FILE, tries
   the tactics in order (default `rfl`, `simp`, `omega`, `decide`, `simp?`, `exact?`; `--tactic`
   replaces the list) and keeps the first one that Lean accepts. For `simp?` and `exact?`, Lean's
   "Try this:" suggestion is verified and written in place of the `?` form. A candidate is accepted only when Lean reports no new
   errors, no new `sorry` warnings, and the file has fewer `sorry`/`admit` tokens. In tactic
   position the tactic replaces the keyword; in term position it becomes `by TACTIC`. Each try
-  costs one `lean` run, so a large file takes a long time. Dry run unless `--apply`; `--apply`
-  refuses to write a repair that adds Lean errors. Exit 1 when it added errors.
-- `bisect [--axis commits|imports|flags] [--timeout S]`: finds the first failing candidate with a
-  `lake build` check per probe. Any other `--axis` value is an invalid argument (exit 2).
+  is checked in one warm Lean language-server session (`lake serve`, or `lean --server` outside a
+  project): the session starts once, then each candidate takes about a fifth of a second. Pass
+  `--cold` to check each candidate with its own `lean` run instead (slower, the same answers; the
+  fallback when the session cannot start). Dry run unless `--apply`; `--apply` refuses to write a
+  repair that adds Lean errors. Exit 1 when it added errors.
+- `bisect [--axis commits|imports|flags|deps] [--timeout S]`: finds the first failing candidate with
+  a `lake build` check per probe. Any other `--axis` value is an invalid argument (exit 2).
   - `--axis commits` (default): `--good REV --bad REV`. The first failing commit between two
     revisions. Each step runs `lake build` in a temporary worktree.
   - `--axis imports --file FILE`: the imports of a project file, in file order. Probe `k` keeps the
@@ -282,8 +297,14 @@ These commands run Lean or Lake.
   - `imports` and `flags` rewrite FILE for each probe and restore the original text afterwards (also
     on error). Do not edit FILE while the bisect runs. The probes run `lake build` once each, so
     the search costs about `log2(n) + 1` builds.
-  - The output is an `ItemBisectReport` (see [json-schemas.md](json-schemas.md)). Dependency versions
-    and Mathlib updates are not bisected; they are listed in `not_done`.
+  - `--axis deps --good REV --bad REV [--source REV]`: dependency and toolchain pins. Candidates are
+    the commits between the two revisions that change `lake-manifest.json` or `lean-toolchain`. The
+    source is held at `--source` (default `HEAD`); each probe checks it out in a temporary worktree
+    and replaces the two pin files with their content at the probed commit. This covers Mathlib
+    updates too, since Mathlib is pinned in the manifest. Each probe fetches the pinned
+    dependencies, so a probe can take as long as a cold build (for Mathlib, hours).
+  - The commit report is a `BisectReport`, and the item axes give an `ItemBisectReport` (see
+    [json-schemas.md](json-schemas.md)). Neither lists remaining gaps; `not_done` is empty.
 
 ## Servers and integrations
 
