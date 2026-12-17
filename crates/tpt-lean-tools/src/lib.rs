@@ -9,9 +9,11 @@
 pub mod bisect;
 pub mod ci;
 pub mod doctor;
+pub mod drift;
 pub mod fix;
 pub mod imports;
 pub mod project_doctor;
+pub mod repair;
 pub mod sorry;
 pub mod upgrade;
 

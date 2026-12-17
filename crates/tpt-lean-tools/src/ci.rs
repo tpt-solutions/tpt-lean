@@ -63,6 +63,9 @@ pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
     pub entries: u64,
+    /// Modules Lake compiled during this run, from its `Built` lines. Lake prints nothing for a
+    /// module it skipped, so the number of skipped modules is not known and is not reported.
+    pub modules_rebuilt: usize,
     pub note: &'static str,
 }
 
@@ -104,12 +107,13 @@ pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> R
         lake: path_text(&toolchain.lake),
     };
     let probe = tpt_lean_build::probe_cache(&root, None, toolchain).ok();
-    let cache = match &probe {
+    let mut cache = match &probe {
         Some(p) => CacheStats {
             available: p.available,
             hits: u64::from(p.hit),
             misses: u64::from(p.available && !p.hit),
             entries: p.entries,
+            modules_rebuilt: 0,
             note: if p.available {
                 "a hit means a successful build with the same key is recorded; lake still runs"
             } else {
@@ -121,6 +125,7 @@ pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> R
             hits: 0,
             misses: 0,
             entries: 0,
+            modules_rebuilt: 0,
             note: "the cache probe failed; see the failures",
         },
     };
@@ -143,6 +148,7 @@ pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> R
         Err(_) => 0,
     };
 
+    cache.modules_rebuilt = built_modules;
     let (build, diagnostics, failures) = match outcome {
         Err(e) => (
             BuildStatus {
@@ -399,6 +405,7 @@ mod tests {
                 hits: 0,
                 misses: 0,
                 entries: 0,
+                modules_rebuilt: 0,
                 note: "none",
             },
         }
