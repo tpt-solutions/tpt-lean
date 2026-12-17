@@ -39,6 +39,12 @@ if ($LASTEXITCODE -eq 0) { Say 'fmt' 'ok' } else { Say 'fmt' 'FAILED: run cargo 
 if (-not $Quick -and -not $fail) {
   cargo clippy --workspace --all-targets -- -D warnings *> "$env:TEMP\dev-check-clippy.log"
   if ($LASTEXITCODE -eq 0) { Say 'clippy' 'ok' } else { Say 'clippy' 'FAILED'; Get-Content "$env:TEMP\dev-check-clippy.log" -Tail 40; $fail = $true }
+  if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
+    cargo deny check licenses bans sources advisories *> "$env:TEMP\dev-check-deny.log"
+    if ($LASTEXITCODE -eq 0) { Say 'deny' 'ok' } else { Say 'deny' 'FAILED'; Select-String -Path "$env:TEMP\dev-check-deny.log" -Pattern '^error' | Select-Object -First 20 | ForEach-Object { $_.Line }; $fail = $true }
+  } else {
+    Say 'deny' 'skipped: install cargo-deny to run the CI license and advisory gate'
+  }
   cargo test --workspace *> "$env:TEMP\dev-check-test.log"
   if ($LASTEXITCODE -eq 0) { Say 'tests' 'ok' } else { Say 'tests' 'FAILED'; Select-String -Path "$env:TEMP\dev-check-test.log" -Pattern 'FAILED|panicked' | Select-Object -First 20 | ForEach-Object { $_.Line }; $fail = $true }
 }

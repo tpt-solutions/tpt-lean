@@ -46,6 +46,15 @@ if [[ $quick -eq 0 && $fail -eq 0 ]]; then
   else
     say "clippy" "FAILED (see the output below)"; tail -n 40 $tmp/clippy.log; fail=1
   fi
+  if command -v cargo-deny >/dev/null 2>&1; then
+    if cargo deny check licenses bans sources advisories >"$tmp/deny.log" 2>&1; then
+      say "deny" "ok"
+    else
+      say "deny" "FAILED (see the output below)"; grep -E "^error" -A6 "$tmp/deny.log" | head -n 40; fail=1
+    fi
+  else
+    say "deny" "skipped: install cargo-deny to run the CI license and advisory gate"
+  fi
   if cargo test --workspace >$tmp/test.log 2>&1; then
     say "tests" "ok"
   else
