@@ -87,13 +87,6 @@ impl Error {
         Self::new(ErrorCode::InvalidArgument, message)
     }
 
-    pub fn not_implemented(what: impl Into<String>) -> Self {
-        Self::new(
-            ErrorCode::NotImplemented,
-            format!("{} is not implemented yet", what.into()),
-        )
-    }
-
     pub fn code(&self) -> ErrorCode {
         self.code
     }
