@@ -289,6 +289,25 @@ fn check_file_reports_errors_and_fills_the_diagnostics_resource() {
 }
 
 #[test]
+fn check_file_reports_a_timeout_instead_of_a_result() {
+    if !lean_available() {
+        eprintln!("skipped: Lean toolchain not found");
+        return;
+    }
+    // Starting Lean takes several seconds, so a one-second limit always expires first.
+    let dir = project("timeout", &[("Slow.lean", CLEAN)]);
+    let server = Server::new(&dir).unwrap();
+    let r = call(
+        &server,
+        "tpt_lean_check_file",
+        json!({"file": "Slow.lean", "timeout_seconds": 1}),
+    );
+    let body = body_of(&r);
+    assert_eq!(body["timed_out"], true, "{body}");
+    assert_eq!(body["success"], false, "{body}");
+}
+
+#[test]
 fn goals_at_returns_the_goal_at_a_position() {
     if !lean_available() {
         eprintln!("skipped: Lean toolchain not found");
