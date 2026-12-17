@@ -143,7 +143,8 @@ Lean (needs `lean` and `lake`):
   bisect --good REV --bad REV [--axis commits]
   bisect --axis imports --file FILE
   bisect --axis flags --file FILE --flags A=1,B,C=false
-  drift [--from REV] [--to REV]           declarations that gained sorry/admit between git revisions
+  bisect --axis deps --good REV --bad REV [--source REV]   pin changes (lake-manifest, toolchain); source held
+  drift [--from REV] [--to REV] [--statements]  sorry/admit gains; with --statements, weakened statements too
   repair FILE [--tactic T]... [--apply]   close sorry/admit with tactics that Lean verifies
   demo [DIR]                              scaffold a sample project and show what repair closes
 

@@ -5,10 +5,13 @@ open Lean Meta
 /-!
 # tpt-lean sidecar
 
-Two modes, both using only Lean's own APIs (no Mathlib). Lean stays the source of truth: this
-program only reads what Lean already computes.
+Modes, all using only Lean's own APIs (no Mathlib). Lean stays the source of truth: this program
+only reads what Lean already computes.
 
 * `tpt_sidecar <Module.Name>`: the declarations of one module (name, kind, pretty type, docstring).
+* `tpt_sidecar statements <file.lean>`: every declaration of a file, with its hypotheses (leading
+  binders whose type is a proposition) and conclusion, as Lean elaborated them. Used by `drift
+  --statements` to compare statements between two revisions of a file.
 * `tpt_sidecar goals <file.lean> <line> <column>`: the goals before the innermost tactic at a
   position in a source file. The file is elaborated with Lean's frontend, and the goals are read
   from the tactic info trees, the same data Lean's language server uses for `plainGoal`. The line is
@@ -278,6 +281,57 @@ def parseSite (s : String) : Option (Nat × Nat) :=
     | _, _ => none
   | _ => none
 
+/-- Every declaration name in a file's command trees, in order. -/
+def allDeclNames (trees : Array Elab.InfoTree) : Array DeclNameAt :=
+  trees.foldl (init := #[]) fun acc tree =>
+    tree.foldInfo (init := acc) fun ctx info acc =>
+      match info with
+      | .ofCommandInfo ci =>
+        match ci.stx.find? (·.isOfKind ``Parser.Command.declId) with
+        | some declId =>
+          let name := (declId.getArg 0).getId
+          if name.isAnonymous then acc else acc.push { ctx := ctx, name := name, span := 0 }
+        | none => acc
+      | _ => acc
+
+/-- Version of the statements-mode JSON schema. -/
+def statementsSchemaVersion : Nat := 1
+
+/-- A declaration's statement as Lean elaborated it: its hypotheses (leading binders whose type is
+a proposition) and its conclusion, both pretty printed. `none` when the declaration is not found. -/
+def statementJson (d : DeclNameAt) : IO (Option Json) := do
+  let qualified := d.ctx.currNamespace ++ d.name
+  let found : Option (Name × ConstantInfo) :=
+    match d.ctx.env.find? qualified with
+    | some ci => some (qualified, ci)
+    | none => (d.ctx.env.find? d.name).map (fun ci => (d.name, ci))
+  match found with
+  | none => return none
+  | some (name, ci) =>
+    let json ← d.ctx.runMetaM {} (Meta.forallTelescope ci.type fun xs body => do
+      let mut hyps : Array Json := #[]
+      for x in xs do
+        let decl ← x.fvarId!.getDecl
+        if (← Meta.isProp decl.type) then
+          let f ← ppExpr decl.type
+          hyps := hyps.push (toJson (f.pretty (width := 1000000)))
+      let concl ← ppExpr body
+      return Json.mkObj [
+        ("name", toJson name.toString),
+        ("kind", toJson (kindOf ci)),
+        ("hypotheses", Json.arr hyps),
+        ("conclusion", toJson (concl.pretty (width := 1000000)))
+      ])
+    return some json
+
+/-- JSON for the statements mode: every declaration of one file. -/
+def statementsReport (file : String) (decls : Array Json) : Json :=
+  Json.mkObj [
+    ("schema_version", toJson statementsSchemaVersion),
+    ("file", toJson file),
+    ("declarations", Json.arr decls)
+  ]
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["goals", file, lineStr, colStr] =>
@@ -318,6 +372,24 @@ def main (args : List String) : IO UInt32 := do
     catch e =>
       IO.eprintln s!"cannot get goals in {file}: {e}"
       return 4
+  | ["statements", file] =>
+    initSearchPath (← findSysroot)
+    initializersEnabled
+    try
+      let (_, trees) ← elaborateFile file
+      let mut out : Array Json := #[]
+      let mut seen : Std.HashSet String := {}
+      for d in allDeclNames trees do
+        if let some j ← statementJson d then
+          let key := (j.getObjValD "name").compress
+          if !seen.contains key then
+            seen := seen.insert key
+            out := out.push j
+      IO.println (statementsReport file out).compress
+      return 0
+    catch e =>
+      IO.eprintln s!"cannot get statements in {file}: {e}"
+      return 4
   | [modStr] =>
     let modName := modStr.toName
     initSearchPath (← findSysroot)
@@ -340,5 +412,5 @@ def main (args : List String) : IO UInt32 := do
       IO.println report.compress
       return 0
   | _ =>
-    IO.eprintln "usage: tpt_sidecar <Module.Name> | tpt_sidecar goals <file.lean> <line> <column> | tpt_sidecar sites <file.lean> <line>:<column>..."
+    IO.eprintln "usage: tpt_sidecar <Module.Name> | tpt_sidecar goals <file.lean> <line> <column> | tpt_sidecar sites <file.lean> <line>:<column>... | tpt_sidecar statements <file.lean>"
     return 2

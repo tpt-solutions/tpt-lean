@@ -39,6 +39,19 @@ pub fn generate(project_root: &Path, out_dir: &Path, include_deps: bool) -> Resu
     write_collected(&collected, out_dir)
 }
 
+/// Like [`generate`], but the facts come from an index that has been refreshed (see
+/// `tpt_lean_index::Index::refresh`), so the sources are parsed only by the index. See
+/// [`model::collect_from_index`] for what is read from disk.
+pub fn generate_from_index(
+    project_root: &Path,
+    out_dir: &Path,
+    index: &tpt_lean_index::Index,
+    include_deps: bool,
+) -> Result<Summary> {
+    let collected = model::collect_from_index(project_root, index, include_deps)?;
+    write_collected(&collected, out_dir)
+}
+
 /// Like [`generate`], but the documented module is the one the Lean sidecar reported (see
 /// `tpt_lean_adapter::sidecar::run_sidecar`) rather than the source-parsed project. Only that
 /// module is documented; its source is shown when the file exists under `project_root`.

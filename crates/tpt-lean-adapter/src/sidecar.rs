@@ -373,6 +373,87 @@ pub fn run_sidecar_sites(
     }
 }
 
+/// One declaration of a file, as Lean elaborated its statement (see the sidecar's `statements`
+/// mode). `hypotheses` are the leading binders whose type is a proposition; `conclusion` is what
+/// they lead to. Both are pretty-printed by Lean.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SidecarStatement {
+    pub name: String,
+    pub kind: String,
+    pub hypotheses: Vec<String>,
+    pub conclusion: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct StatementsReport {
+    schema_version: u64,
+    #[allow(dead_code)]
+    file: String,
+    declarations: Vec<SidecarStatement>,
+}
+
+/// Versions of the statements-mode JSON this crate reads.
+const STATEMENTS_SCHEMA_VERSIONS: &[u64] = &[1];
+
+/// The statements of every declaration in one file, from one elaboration of that file (the
+/// sidecar's `statements` mode). The file is read from disk; `lean_path` lets its imports resolve.
+pub fn run_sidecar_statements(
+    exe: &Path,
+    sysroot: &Path,
+    file: &Path,
+    cwd: Option<&Path>,
+    lean_path: Option<&str>,
+    policy: &ProcessPolicy,
+    cancel: &CancelToken,
+) -> Result<Vec<SidecarStatement>> {
+    let policy = sidecar_policy(policy, sysroot, lean_path);
+    let args = vec!["statements".to_string(), file.display().to_string()];
+    let out: ProcessOutput = run(exe, &args, cwd, &policy, cancel)?;
+    if out.timed_out || out.cancelled || out.memory_exceeded || out.output_truncated {
+        return Err(Error::new(
+            ErrorCode::Timeout,
+            format!(
+                "sidecar did not finish for statements in {} (timed_out={}, cancelled={})",
+                file.display(),
+                out.timed_out,
+                out.cancelled
+            ),
+        ));
+    }
+    match out.exit_code {
+        Some(0) => {
+            let report: StatementsReport = serde_json::from_str(out.stdout.trim()).map_err(|e| {
+                Error::new(
+                    ErrorCode::Internal,
+                    format!("sidecar statements output is not valid JSON: {e}"),
+                )
+            })?;
+            if !STATEMENTS_SCHEMA_VERSIONS.contains(&report.schema_version) {
+                return Err(Error::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "sidecar statements schema version {} is not supported",
+                        report.schema_version
+                    ),
+                ));
+            }
+            Ok(report.declarations)
+        }
+        Some(EXIT_FILE_NOT_ELABORATED) => Err(Error::new(
+            ErrorCode::Io,
+            format!(
+                "cannot get statements in {}: {}",
+                file.display(),
+                out.stderr.trim()
+            ),
+        )),
+        code => Err(Error::new(
+            ErrorCode::Internal,
+            format!("sidecar statements exited with {code:?}: {}", out.stderr.trim()),
+        )),
+    }
+}
+
 /// A position in a source file for the goals mode: the file (relative to the project root) and a
 /// 1-based line and 1-based column, counting characters.
 #[derive(Debug, Clone, Copy)]

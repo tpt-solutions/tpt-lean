@@ -30,7 +30,13 @@ use tpt_lean_core::{Error, ErrorCode, Result};
 use tpt_lean_syntax::Import;
 
 /// Searches that this module does not perform yet.
-pub const NOT_IMPLEMENTED: &[&str] = &["dependency versions", "Mathlib updates"];
+/// Bisect gaps that remain. The dependency axis ([`bisect_pins`]) covers dependency versions and
+/// Mathlib updates, so no gap is left.
+pub const NOT_IMPLEMENTED: &[&str] = &[];
+
+/// Files that pin the toolchain and dependencies. A commit that changes one of them is a candidate
+/// for the dependency axis.
+pub const PIN_FILES: &[&str] = &["lake-manifest.json", "lean-toolchain"];
 
 const GIT_TIMEOUT_SECS: u64 = 120;
 
@@ -40,6 +46,7 @@ pub enum Axis {
     Commits,
     Imports,
     Flags,
+    Deps,
 }
 
 impl Axis {
@@ -49,8 +56,9 @@ impl Axis {
             "commits" => Ok(Self::Commits),
             "imports" => Ok(Self::Imports),
             "flags" => Ok(Self::Flags),
+            "deps" => Ok(Self::Deps),
             other => Err(Error::invalid(format!(
-                "unknown --axis {other:?}; expected commits, imports or flags"
+                "unknown --axis {other:?}; expected commits, imports, flags or deps"
             ))),
         }
     }
@@ -61,6 +69,7 @@ impl Axis {
             Self::Commits => "commits",
             Self::Imports => "imports",
             Self::Flags => "flags",
+            Self::Deps => "deps",
         }
     }
 }
@@ -289,7 +298,87 @@ fn item_scope(axis: Axis) -> &'static str {
              imports; the state with none is assumed to pass"
         }
         Axis::Commits => "git commits between good and bad (oldest first, from git rev-list)",
+        Axis::Deps => "commits between good and bad that change lake-manifest.json or lean-toolchain",
     }
+}
+
+/// Commits between `good` and `bad` that change a pin file ([`PIN_FILES`]), oldest first.
+pub fn pin_commits_between(repo: &Path, good: &str, bad: &str) -> Result<Vec<String>> {
+    let range = format!("{}..{}", validate_rev(good)?, validate_rev(bad)?);
+    let mut args: Vec<String> = vec!["rev-list".into(), "--reverse".into(), range, "--".into()];
+    args.extend(PIN_FILES.iter().map(|f| (*f).to_string()));
+    let out = git(repo, args)?;
+    Ok(out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+/// Bisect the dependency pins between `good` and `bad` with the source held at `source`.
+///
+/// Each probe checks out `source` in a temporary worktree, then replaces the pin files
+/// ([`PIN_FILES`]) with their content at the probed commit (a pin file absent there is removed).
+/// `check` runs in that worktree; a `lake build` check fetches the pinned dependencies, so a
+/// probe can take as long as a full build with a cold cache.
+pub fn bisect_pins<F>(repo: &Path, source: &str, good: &str, bad: &str, mut check: F) -> Result<BisectReport>
+where
+    F: FnMut(&Path) -> Result<bool>,
+{
+    let source = validate_rev(source)?;
+    let source = git(
+        repo,
+        vec![
+            "rev-parse".into(),
+            "--verify".into(),
+            format!("{source}^{{commit}}"),
+        ],
+    )?
+    .trim()
+    .to_string();
+    let commits = pin_commits_between(repo, good, bad)?;
+    let (first, probes) = search(&commits, |commit| {
+        let worktree = Worktree::add(repo, &source)?;
+        apply_pins(repo, commit, &worktree.path)?;
+        let passed = check(&worktree.path)?;
+        Ok(!passed)
+    })?;
+    Ok(BisectReport {
+        axis: Axis::Deps.name(),
+        good: good.to_string(),
+        bad: bad.to_string(),
+        commits_between: commits.len(),
+        probes,
+        first_bad: first.map(|i| commits[i].clone()),
+        scope: "commits between good and bad that change lake-manifest.json or lean-toolchain; the source is held at the given source revision",
+        not_done: NOT_IMPLEMENTED.to_vec(),
+    })
+}
+
+/// Copy each pin file from `commit` into the checkout at `dest`. A file the commit does not have
+/// is removed from `dest`, so that the probe sees the same set of pins as the commit.
+fn apply_pins(repo: &Path, commit: &str, dest: &Path) -> Result<()> {
+    for file in PIN_FILES {
+        let listed = git(
+            repo,
+            vec![
+                "ls-tree".into(),
+                "--name-only".into(),
+                commit.into(),
+                "--".into(),
+                (*file).into(),
+            ],
+        )?;
+        let target = dest.join(file);
+        if listed.trim().is_empty() {
+            let _ = std::fs::remove_file(&target);
+            continue;
+        }
+        let text = git(repo, vec!["show".into(), format!("{commit}:{file}")])?;
+        std::fs::write(&target, text).map_err(|e| Error::from(e).with_path(&target))?;
+    }
+    Ok(())
 }
 
 /// Bisect `candidates` (applied in order) for the smallest prefix whose check fails.
@@ -796,6 +885,53 @@ mod tests {
         let worktrees = git_test(&repo, &["worktree", "list", "--porcelain"]);
         assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
 
+        let _ = fs::remove_dir_all(&repo);
+    }
+    #[test]
+    fn deps_axis_bisects_pin_changes_with_the_source_held() {
+        if StdCommand::new("git").arg("--version").output().is_err() {
+            eprintln!("skipping: git not available");
+            return;
+        }
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let repo = std::env::temp_dir().join(format!("tpt-tools-pins-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&repo).unwrap();
+        git_test(&repo, &["init", "-q"]);
+        let commit = |manifest: &str, source: &str| -> String {
+            fs::write(repo.join("lake-manifest.json"), manifest).unwrap();
+            fs::write(repo.join("Main.lean"), source).unwrap();
+            git_test(&repo, &["add", "."]);
+            git_test(&repo, &["commit", "-q", "-m", "c"]);
+            git_test(&repo, &["rev-parse", "HEAD"])
+        };
+        let a = commit("pin 1\n", "source old\n");
+        let _b = commit("pin 2\n", "source old\n");
+        let c = commit("pin 3 BROKEN\n", "source old\n");
+        let _d = commit("pin 4 BROKEN\n", "source old\n");
+        // A source-only commit: not a pin change, so it is not a candidate.
+        let e = commit("pin 4 BROKEN\n", "source new\n");
+
+        let candidates = pin_commits_between(&repo, &a, &e).unwrap();
+        assert_eq!(candidates.len(), 3, "{candidates:?}");
+
+        let report = bisect_pins(&repo, "HEAD", &a, &e, |checkout| {
+            // The source is held at HEAD: every probe sees the newest Main.lean.
+            // Git may check files out with CRLF on Windows; compare with line endings normalised.
+            let source = fs::read_to_string(checkout.join("Main.lean"))
+                .map_err(Error::from)?
+                .replace("\r\n", "\n");
+            assert_eq!(source, "source new\n");
+            let pins = fs::read_to_string(checkout.join("lake-manifest.json")).map_err(Error::from)?;
+            Ok(!pins.contains("BROKEN"))
+        })
+        .unwrap();
+
+        assert_eq!(report.axis, "deps");
+        assert_eq!(report.commits_between, 3);
+        assert_eq!(report.first_bad.as_deref(), Some(c.as_str()));
+        assert!(report.not_done.is_empty());
+        let worktrees = git_test(&repo, &["worktree", "list", "--porcelain"]);
+        assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
         let _ = fs::remove_dir_all(&repo);
     }
 }

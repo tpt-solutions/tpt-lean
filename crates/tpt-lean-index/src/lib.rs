@@ -678,6 +678,56 @@ impl Index {
             .map_err(|e| db_err(e, &self.path))
     }
 
+    /// Every indexed symbol, in package, file and line order. Used to build documentation from the
+    /// index without reading the sources again.
+    pub fn indexed_symbols(&self) -> Result<Vec<SymbolRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT s.id, p.name, f.rel_path, s.name, s.short_name, s.kind, s.namespace, s.line, s.docstring, s.is_private
+                 FROM symbols s JOIN files f ON f.id = s.file_id JOIN packages p ON p.id = f.package_id
+                 ORDER BY p.name, f.rel_path, s.line, s.id",
+            )
+            .map_err(|e| db_err(e, &self.path))?;
+        let rows = stmt
+            .query_map([], row_to_symbol)
+            .map_err(|e| db_err(e, &self.path))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| db_err(e, &self.path))
+    }
+
+    /// Every indexed import as `(package, rel_path, module)`, in file and line order.
+    pub fn indexed_imports(&self) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT p.name, f.rel_path, i.module FROM imports i
+                 JOIN files f ON f.id = i.file_id JOIN packages p ON p.id = f.package_id
+                 ORDER BY p.name, f.rel_path, i.line",
+            )
+            .map_err(|e| db_err(e, &self.path))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| db_err(e, &self.path))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| db_err(e, &self.path))
+    }
+
+    /// The root directory of each indexed package, keyed by package name.
+    pub fn package_roots(&self) -> Result<HashMap<String, PathBuf>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, root FROM packages")
+            .map_err(|e| db_err(e, &self.path))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })
+            .map_err(|e| db_err(e, &self.path))?;
+        rows.collect::<rusqlite::Result<HashMap<_, _>>>()
+            .map_err(|e| db_err(e, &self.path))
+    }
+
     /// Full-text search over names and docstrings (FTS5). `query` is passed as an FTS5 expression.
     /// Callers should sanitize user text first; see [`fts_query`].
     pub fn symbols_fts(&self, fts: &str, limit: usize) -> Result<Vec<SymbolRow>> {

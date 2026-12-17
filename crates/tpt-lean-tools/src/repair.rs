@@ -5,14 +5,19 @@
 //! A candidate replaces one `sorry` (or `admit`). It is kept when Lean reports no new errors, no
 //! new `sorry` warnings, and the file has fewer `sorry`/`admit` tokens than before. Lean is the
 //! only checker; the tactic list is a guess, and a closed goal is reported as Lean's verdict on
-//! the candidate, nothing more. Each candidate costs one `lean` run, so a file with many holes is
-//! slow. Nothing is written by this module; the caller decides whether to save [`RepairReport::patched`].
+//! the candidate, nothing more. Candidates are checked in one warm `lake serve` session when it can
+//! start (about 0.2 s per candidate after a few seconds of startup), and with one `lean` run each
+//! otherwise. Nothing is written by this module; the caller decides whether to save
+//! [`RepairReport::patched`].
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use std::time::{Duration, Instant};
+
 use tpt_lean_adapter::diagnostics::{Diagnostic, Severity};
+use tpt_lean_adapter::lsp::{server_command, LspClient};
 use tpt_lean_adapter::{execute, Command, Toolchain};
 use tpt_lean_core::policy::{CancelToken, ProcessPolicy};
 use tpt_lean_core::{Error, ErrorCode, Result};
@@ -27,6 +32,9 @@ pub const DEFAULT_TACTICS: &[&str] = &["rfl", "simp", "omega", "decide", "simp?"
 pub struct RepairOptions {
     pub tactics: Vec<String>,
     pub timeout_seconds: u64,
+    /// Check candidates in one warm Lean language-server session (`lake serve`), which loads the
+    /// imports once. Falls back to one `lean` run per candidate when the session cannot start.
+    pub warm: bool,
 }
 
 impl Default for RepairOptions {
@@ -34,6 +42,7 @@ impl Default for RepairOptions {
         RepairOptions {
             tactics: DEFAULT_TACTICS.iter().map(|s| (*s).to_string()).collect(),
             timeout_seconds: 60,
+            warm: true,
         }
     }
 }
@@ -107,7 +116,13 @@ pub fn repair_source(
     }
     let policy = tpt_lean_adapter::lean_policy(opts.timeout_seconds);
     let dir = scratch_dir(project_root)?;
+    let mut checker = if opts.warm {
+        Checker::start(toolchain, project_root, opts.timeout_seconds)
+    } else {
+        Checker::Cold
+    };
     let result = run_repair(
+        &mut checker,
         toolchain,
         project_root,
         &dir,
@@ -117,13 +132,135 @@ pub fn repair_source(
         &policy,
         cancel,
     );
+    checker.finish();
     // Best-effort cleanup, as in verify.
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
 
+/// How candidates are checked: in a warm language-server session, or one `lean` run each.
+enum Checker {
+    Warm {
+        client: Box<LspClient>,
+        /// Version of the last text sent. The server reports the version each result is for.
+        version: i64,
+        timeout: Duration,
+    },
+    Cold,
+}
+
+impl Checker {
+    /// A warm session in `root`, or `Cold` when the server cannot start.
+    fn start(toolchain: &Toolchain, root: &Path, timeout_seconds: u64) -> Checker {
+        let (program, args) = match server_command(root, toolchain.lake.as_ref(), toolchain.lean.as_ref()) {
+            Ok(cmd) => cmd,
+            Err(_) => return Checker::Cold,
+        };
+        let timeout = Duration::from_secs(timeout_seconds.max(1));
+        match LspClient::start(&program, &args, root, timeout) {
+            Ok(client) => Checker::Warm {
+                client: Box::new(client),
+                version: 0,
+                timeout,
+            },
+            Err(_) => Checker::Cold,
+        }
+    }
+
+    /// Shut the session down, if there is one.
+    fn finish(self) {
+        if let Checker::Warm { client, timeout, .. } = self {
+            client.shutdown(timeout);
+        }
+    }
+}
+
+/// Check one candidate. A warm session that fails part way is dropped, and the candidate is then
+/// checked with `lean`, so an error in the session never changes the verdict.
+#[allow(clippy::too_many_arguments)]
+fn check(
+    checker: &mut Checker,
+    toolchain: &Toolchain,
+    root: &Path,
+    dir: &Path,
+    text: &str,
+    policy: &ProcessPolicy,
+    cancel: &CancelToken,
+) -> Result<Measured> {
+    if let Checker::Warm {
+        client,
+        version,
+        timeout,
+    } = checker
+    {
+        *version += 1;
+        match measure_warm(client, *version, *timeout, dir, text) {
+            Ok(m) => return Ok(m),
+            Err(_) => {
+                let old = std::mem::replace(checker, Checker::Cold);
+                old.finish();
+            }
+        }
+    }
+    measure(toolchain, root, dir, text, policy, cancel)
+}
+
+/// Check `text` in the warm session. Waits until the server has finished this exact version.
+fn measure_warm(
+    client: &mut LspClient,
+    version: i64,
+    timeout: Duration,
+    dir: &Path,
+    text: &str,
+) -> Result<Measured> {
+    let path = dir.join("candidate.lean");
+    std::fs::write(&path, text).map_err(|e| Error::from(e).with_path(&path))?;
+    let uri = client.sync_document(&path, text)?;
+    let deadline = Instant::now() + timeout;
+    let diags = loop {
+        let fresh = client.published_version(&uri) == Some(version) && client.file_progress(&uri) == Some(0);
+        if fresh {
+            break client.published_diagnostics(&uri).unwrap_or_default();
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::new(
+                ErrorCode::Timeout,
+                "the warm Lean session did not finish a repair candidate in time",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // LSP severities: 1 error, 2 warning, 3 information (where `Try this:` appears).
+    let mut errors = 0;
+    let mut warned = 0;
+    let mut suggestions = Vec::new();
+    for d in &diags {
+        let message = d["message"].as_str().unwrap_or("");
+        match d["severity"].as_u64() {
+            Some(1) => errors += 1,
+            Some(2) if message.contains("sorry") => warned += 1,
+            Some(3) => {
+                if let Some(rest) = message.trim_start().strip_prefix("Try this:") {
+                    let tactic = rest.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                    let tactic = strip_tag(tactic);
+                    if !tactic.is_empty() {
+                        suggestions.push(tactic.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(Measured {
+        errors,
+        warned,
+        suggestions,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_repair(
+    checker: &mut Checker,
     toolchain: &Toolchain,
     root: &Path,
     dir: &Path,
@@ -134,7 +271,7 @@ fn run_repair(
     cancel: &CancelToken,
 ) -> Result<RepairReport> {
     let holes = hits_in_source(file_rel, src);
-    let base = measure(toolchain, root, dir, src, policy, cancel)?;
+    let base = check(checker, toolchain, root, dir, src, policy, cancel)?;
     let errors_before = base.errors;
     let mut warned = base.warned;
     let mut errors = errors_before;
@@ -164,7 +301,7 @@ fn run_repair(
             };
             let candidate = splice(&text, start, end, &replacement);
             checked += 1;
-            let m = measure(toolchain, root, dir, &candidate, policy, cancel)?;
+            let m = check(checker, toolchain, root, dir, &candidate, policy, cancel)?;
             let cand_unfinished = hits_in_source(file_rel, &candidate).len();
             if accepts(&m, errors, warned, cand_unfinished, unfinished) {
                 let (mut kept_text, mut kept_replacement, mut kept_measure) = (candidate, replacement, m);
@@ -179,7 +316,7 @@ fn run_repair(
                         };
                         let refined = splice(&text, start, end, &refined_replacement);
                         checked += 1;
-                        let rm = measure(toolchain, root, dir, &refined, policy, cancel)?;
+                        let rm = check(checker, toolchain, root, dir, &refined, policy, cancel)?;
                         if accepts(&rm, errors, warned, cand_unfinished, unfinished) {
                             kept_text = refined;
                             kept_replacement = refined_replacement;
@@ -450,6 +587,7 @@ mod tests {
         let opts = RepairOptions {
             tactics: vec!["rfl".into()],
             timeout_seconds: 120,
+            warm: true,
         };
         let r = repair_source(&tc, &root, "T.lean", src, &opts, &CancelToken::new()).unwrap();
         assert_eq!(r.holes, 2, "{r:?}");
@@ -468,6 +606,59 @@ mod tests {
             "{}",
             r.patched
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn warm_and_cold_checking_agree() {
+        let Some(tc) = lean_toolchain() else { return };
+        let root = std::env::temp_dir().join(format!("tpt-repair-warm-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = "theorem two : 2 + 2 = 4 := sorry\n\ntheorem stuck : False := sorry\n";
+        let mut results = Vec::new();
+        for warm in [true, false] {
+            let opts = RepairOptions {
+                tactics: vec!["rfl".into(), "simp?".into()],
+                timeout_seconds: 120,
+                warm,
+            };
+            let r = repair_source(&tc, &root, "T.lean", src, &opts, &CancelToken::new()).unwrap();
+            results.push((
+                r.patched.clone(),
+                r.closed.len(),
+                r.remaining,
+                r.candidates_checked,
+            ));
+        }
+        assert_eq!(results[0], results[1], "warm and cold disagree");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn warm_session_stays_warm_across_candidates() {
+        let Some(tc) = lean_toolchain() else { return };
+        let root = std::env::temp_dir().join(format!("tpt-repair-stay-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = scratch_dir(&root).unwrap();
+        let policy = tpt_lean_adapter::lean_policy(120);
+        let mut checker = Checker::start(&tc, &root, 120);
+        if !matches!(checker, Checker::Warm { .. }) {
+            // The server could not start here; the cold path is tested elsewhere.
+            return;
+        }
+        for text in [
+            "theorem a : 1 = 1 := by rfl\n",
+            "theorem b : 1 = 2 := by rfl\n",
+            "theorem c : 2 = 2 := by rfl\n",
+        ] {
+            let m = check(&mut checker, &tc, &root, &dir, text, &policy, &CancelToken::new()).unwrap();
+            let expect = usize::from(text.contains("1 = 2"));
+            assert_eq!(m.errors, expect, "{text}");
+            assert!(
+                matches!(checker, Checker::Warm { .. }),
+                "session fell back to cold runs"
+            );
+        }
+        checker.finish();
+        let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

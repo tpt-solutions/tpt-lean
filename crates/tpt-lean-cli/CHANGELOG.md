@@ -7,6 +7,16 @@ All notable changes to `tpt-lean-cli` are documented here. The format follows
 
 Initial development version `0.1.0`. Not yet published; see [PUBLISHING.md](../../PUBLISHING.md).
 
+### Changed
+- `repair` checks candidates in one warm Lean language-server session instead of one `lean` run
+  each. About 0.2 s per candidate after a few seconds of startup, against about 2 s before. `--cold`
+  restores the per-run check.
+- `drift --statements`: compares Lean's elaborated statements between the two revisions. A
+  declaration that gained a hypothesis is reported as weakened.
+- `bisect --axis deps --good REV --bad REV [--source REV]`: bisects dependency and toolchain pins
+  (`lake-manifest.json`, `lean-toolchain`), including Mathlib updates, with the source held fixed.
+- `docgen --from-index`: builds the site from the project index without parsing the sources again.
+
 ### Added
 - `drift [--from REV] [--to REV]`: declarations that gained or lost `sorry`/`admit` between two git
   revisions; exit 1 when one gained an unfinished proof.

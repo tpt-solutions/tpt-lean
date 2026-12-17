@@ -2,7 +2,7 @@
 //! CLI wiring for the commands implemented in the Phase 2–8 crates: build, cache, profile,
 //! docgen, lsp, ci, bisect, import analysis, doctor extensions, and server lifecycle.
 
-use super::{load_config, project_root, OK};
+use super::{load_config, project_root, sidecar_run, OK};
 use crate::args::Args;
 use crate::{Ctx, Mode};
 use serde_json::json;
@@ -458,6 +458,7 @@ pub fn docgen_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
             "--json",
             "--include-deps",
             "--from-sidecar",
+            "--from-index",
             "--exe",
             "--timeout",
         ],
@@ -508,6 +509,15 @@ pub fn docgen_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
     };
     let summary = match &sidecar_report {
         Some(report) => tpt_lean_docgen::generate_from_sidecar(&root, &out, report)?,
+        None if args.flag("--from-index") => {
+            // Refresh the index first (unchanged files are skipped), then document from it.
+            let dirs = tpt_lean_core::dirs::ProjectDirs::new(&root);
+            dirs.ensure()?;
+            let mut index = tpt_lean_index::Index::open(&dirs.index_db())?;
+            let roots = tpt_lean_index::default_scan_roots(&root, include_deps);
+            index.refresh(&roots)?;
+            tpt_lean_docgen::generate_from_index(&root, &out, &index, include_deps)?
+        }
         None => tpt_lean_docgen::generate(&root, &out, include_deps)?,
     };
     let human = format!(
@@ -586,6 +596,7 @@ pub fn bisect_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
             "--axis",
             "--good",
             "--bad",
+            "--source",
             "--file",
             "--flags",
             "--timeout",
@@ -595,6 +606,7 @@ pub fn bisect_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
             "--axis",
             "--good",
             "--bad",
+            "--source",
             "--file",
             "--flags",
             "--timeout",
@@ -604,6 +616,33 @@ pub fn bisect_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
     let root = project_root(args)?;
     let cfg = load_config(args, &root)?;
     let timeout = timeout_arg(args, cfg.security.command_timeout_seconds)?;
+    if axis == tpt_lean_tools::bisect::Axis::Deps {
+        if args.value("--file")?.is_some() || args.value("--flags")?.is_some() {
+            return Err(Error::invalid(
+                "--file and --flags apply to --axis imports or flags",
+            ));
+        }
+        let good = args
+            .value("--good")?
+            .ok_or_else(|| Error::invalid("--good REV is required"))?;
+        let bad = args
+            .value("--bad")?
+            .ok_or_else(|| Error::invalid("--bad REV is required"))?;
+        let source = args.value("--source")?.unwrap_or_else(|| "HEAD".into());
+        let tc = toolchain_or_error()?;
+        ctx.note("deps: each probe fetches the pinned dependencies; this can take a long time");
+        let check = tpt_lean_tools::bisect::lake_build_check(tc, ".", timeout)?;
+        let report = tpt_lean_tools::bisect::bisect_pins(&root, &source, &good, &bad, check)?;
+        let human = match &report.first_bad {
+            Some(c) => format!(
+                "first failing pin change: {c} ({} candidate commit(s) between, source {source})",
+                report.commits_between
+            ),
+            None => format!("no failing pin change between {good} and {bad} (source {source})"),
+        };
+        ctx.emit("bisect", &human, &report)?;
+        return Ok(OK);
+    }
     if axis == tpt_lean_tools::bisect::Axis::Commits {
         if args.value("--file")?.is_some() || args.value("--flags")?.is_some() {
             return Err(Error::invalid(
@@ -629,8 +668,11 @@ pub fn bisect_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
         ctx.emit("bisect", &human, &report)?;
         return Ok(OK);
     }
-    if args.value("--good")?.is_some() || args.value("--bad")?.is_some() {
-        return Err(Error::invalid("--good and --bad apply to --axis commits"));
+    if args.value("--good")?.is_some() || args.value("--bad")?.is_some() || args.value("--source")?.is_some()
+    {
+        return Err(Error::invalid(
+            "--good, --bad and --source apply to --axis commits or deps",
+        ));
     }
     let file = args
         .value("--file")?
@@ -1092,13 +1134,40 @@ fn print_build_report(ctx: &Ctx, report: &BuildReport) -> Result<()> {
 /// git revisions. Exit 1 when any did, so it can gate a pull request. Defaults: `HEAD~1` to `HEAD`.
 pub fn drift_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
     args.reject_unknown(
-        &["--project", "--from", "--to", "--json"],
-        &["--project", "--from", "--to"],
+        &[
+            "--project",
+            "--from",
+            "--to",
+            "--statements",
+            "--exe",
+            "--timeout",
+            "--json",
+        ],
+        &["--project", "--from", "--to", "--exe", "--timeout"],
     )?;
     let root = project_root(args)?;
     let from = args.value("--from")?.unwrap_or_else(|| "HEAD~1".into());
     let to = args.value("--to")?.unwrap_or_else(|| "HEAD".into());
-    let report = tpt_lean_tools::drift::compare(&root, &from, &to)?;
+    let report = if args.flag("--statements") {
+        // Elaborate each changed file at both revisions with the Lean sidecar, which needs the
+        // project's search path so that its imports resolve.
+        let cfg = load_config(args, &root)?;
+        let run = sidecar_run(args, &root, &cfg)?;
+        let statements = |path: &Path| {
+            adapter::sidecar::run_sidecar_statements(
+                &run.exe,
+                &run.sysroot,
+                path,
+                Some(&root),
+                run.lean_path.as_deref(),
+                &run.policy,
+                &run.cancel,
+            )
+        };
+        tpt_lean_tools::drift::compare_with_statements(&root, &from, &to, &statements)?
+    } else {
+        tpt_lean_tools::drift::compare(&root, &from, &to)?
+    };
     let mut human = format!(
         "drift {}..{}: {} .lean file(s) changed",
         report.from, report.to, report.files_compared
@@ -1121,6 +1190,29 @@ pub fn drift_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
             i.after
         ));
     }
+    if let Some(st) = &report.statements {
+        human.push_str(&format!(
+            "\nstatements: {} declaration(s) compared",
+            st.declarations_compared
+        ));
+        for c in &st.weakened {
+            human.push_str(&format!(
+                "\n  + {}: {} now needs an extra hypothesis: {}",
+                c.file,
+                c.declaration,
+                c.after
+                    .as_ref()
+                    .map(|a| a.hypotheses.join(" ; "))
+                    .unwrap_or_default()
+            ));
+        }
+        for c in &st.review {
+            human.push_str(&format!("\n  ? {}: {} {}", c.file, c.declaration, c.change));
+        }
+        for u in &st.unavailable {
+            human.push_str(&format!("\n  ! not compared: {u}"));
+        }
+    }
     if report.ok {
         human.push_str("\nno declaration gained sorry or admit");
     }
@@ -1133,7 +1225,14 @@ pub fn drift_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
 /// Lean errors.
 pub fn repair_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
     args.reject_unknown(
-        &["--project", "--tactic", "--apply", "--timeout", "--json"],
+        &[
+            "--project",
+            "--tactic",
+            "--apply",
+            "--cold",
+            "--timeout",
+            "--json",
+        ],
         &["--project", "--tactic", "--timeout"],
     )?;
     let root = project_root(args)?;
@@ -1153,6 +1252,7 @@ pub fn repair_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
         .replace('\\', "/");
     let mut opts = tpt_lean_tools::repair::RepairOptions {
         timeout_seconds: timeout,
+        warm: !args.flag("--cold"),
         ..Default::default()
     };
     let tactics = args.values("--tactic");

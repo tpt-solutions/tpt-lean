@@ -274,6 +274,20 @@ impl LspClient {
             .map(|p| p["diagnostics"].as_array().cloned().unwrap_or_default())
     }
 
+    /// The document version the latest `publishDiagnostics` for `uri` refers to, when the server
+    /// sends one. Lets a caller tell fresh diagnostics from ones left over from an earlier text.
+    pub fn published_version(&mut self, uri: &str) -> Option<i64> {
+        while let Ok(msg) = self.messages.try_recv() {
+            if msg.get("id").is_some() && msg.get("method").is_some() {
+                let reply = json!({ "jsonrpc": "2.0", "id": msg["id"].clone(), "result": Value::Null });
+                let _ = self.send(&reply);
+            } else {
+                self.keep_notification(&msg);
+            }
+        }
+        self.diagnostics.get(uri).and_then(|p| p["version"].as_i64())
+    }
+
     /// Open `uri` at `version` with full text (used by `didOpen` and when replaying documents).
     pub(crate) fn open_with_version(&mut self, uri: &str, version: i64, text: &str) -> Result<()> {
         self.notify(

@@ -12,8 +12,9 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 use tpt_lean_adapter::{Command, Diagnostic, Severity, Toolchain};
 use tpt_lean_core::paths::WorkspaceRoot;
 use tpt_lean_core::policy::CancelToken;
@@ -63,9 +64,12 @@ pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
     pub entries: u64,
-    /// Modules Lake compiled during this run, from its `Built` lines. Lake prints nothing for a
-    /// module it skipped, so the number of skipped modules is not known and is not reported.
+    /// Compiled modules (`.olean` files) that Lake wrote during this run. Lake rewrites a module's
+    /// `.olean` only when it rebuilds that module.
     pub modules_rebuilt: usize,
+    /// Compiled modules that were already up to date: their `.olean` was not written. These are
+    /// the per-module cache hits of this run.
+    pub modules_reused: usize,
     pub note: &'static str,
 }
 
@@ -97,6 +101,54 @@ fn path_text(p: &Option<PathBuf>) -> Option<String> {
     p.as_ref().map(|p| p.display().to_string())
 }
 
+/// The compiled modules under `root/.lake` (including dependencies' builds): each module's `.olean`
+/// under a `build/lib` directory, with its modification time and size, keyed by its path relative
+/// to `root`.
+fn olean_snapshot(root: &Path) -> BTreeMap<String, (SystemTime, u64)> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.join(".lake")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "olean") {
+                if let (Ok(modified), Ok(rel)) = (meta.modified(), path.strip_prefix(root)) {
+                    let key = rel.to_string_lossy().replace('\\', "/");
+                    // Module outputs only: `.lake/config` holds the lakefile's own compiled config.
+                    if key.contains("/build/lib/") {
+                        out.insert(key, (modified, meta.len()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `(rebuilt, reused)`: modules whose `.olean` is new or changed between two snapshots, and
+/// modules whose `.olean` is identical in both. A module that is gone afterwards is not counted.
+fn compare_snapshots(
+    before: &BTreeMap<String, (SystemTime, u64)>,
+    after: &BTreeMap<String, (SystemTime, u64)>,
+) -> (usize, usize) {
+    let mut rebuilt = 0;
+    let mut reused = 0;
+    for (path, meta) in after {
+        match before.get(path) {
+            Some(old) if old == meta => reused += 1,
+            _ => rebuilt += 1,
+        }
+    }
+    (rebuilt, reused)
+}
+
 /// Run `lake build` in `project_root` and summarise the result. Never writes project files.
 pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> Result<CiReport> {
     let total = Instant::now();
@@ -114,6 +166,7 @@ pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> R
             misses: u64::from(p.available && !p.hit),
             entries: p.entries,
             modules_rebuilt: 0,
+            modules_reused: 0,
             note: if p.available {
                 "a hit means a successful build with the same key is recorded; lake still runs"
             } else {
@@ -126,10 +179,12 @@ pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> R
             misses: 0,
             entries: 0,
             modules_rebuilt: 0,
+            modules_reused: 0,
             note: "the cache probe failed; see the failures",
         },
     };
 
+    let before = olean_snapshot(&root);
     let started = Instant::now();
     let policy = tpt_lean_adapter::lean_policy(opts.timeout_seconds);
     let outcome = tpt_lean_adapter::execute(
@@ -139,16 +194,11 @@ pub fn run_ci(project_root: &Path, toolchain: &Toolchain, opts: &CiOptions) -> R
         &policy,
         &CancelToken::new(),
     );
-
-    let built_modules = match &outcome {
-        Ok(r) => tpt_lean_build::progress::parse_output(&r.output.stdout)
-            .iter()
-            .filter(|p| matches!(p, tpt_lean_build::progress::Progress::Started { .. }))
-            .count(),
-        Err(_) => 0,
-    };
-
-    cache.modules_rebuilt = built_modules;
+    let after = olean_snapshot(&root);
+    let (rebuilt, reused) = compare_snapshots(&before, &after);
+    cache.modules_rebuilt = rebuilt;
+    cache.modules_reused = reused;
+    let built_modules = rebuilt;
     let (build, diagnostics, failures) = match outcome {
         Err(e) => (
             BuildStatus {
@@ -406,6 +456,7 @@ mod tests {
                 misses: 0,
                 entries: 0,
                 modules_rebuilt: 0,
+                modules_reused: 0,
                 note: "none",
             },
         }
@@ -483,5 +534,25 @@ mod tests {
         assert_eq!(report.cache.hits, 0);
         assert!(report.failures.iter().any(|f| f.kind == "environment"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn snapshot_diff_counts_rewritten_oleans_as_rebuilt() {
+        let base = std::env::temp_dir().join(format!("tpt-ci-snap-{}", std::process::id()));
+        let lib = base.join(".lake/build/lib/lean");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("A.olean"), b"a").unwrap();
+        std::fs::write(lib.join("B.olean"), b"b").unwrap();
+        std::fs::write(lib.join("notes.txt"), b"not a module").unwrap();
+        std::fs::create_dir_all(base.join(".lake/config/0")).unwrap();
+        std::fs::write(base.join(".lake/config/0/lakefile.olean"), b"cfg").unwrap();
+        let before = olean_snapshot(&base);
+        assert_eq!(before.len(), 2, "{before:?}");
+        // Rewrite A with different content (a rebuild); leave B alone (a cache hit); add C.
+        std::fs::write(lib.join("A.olean"), b"aa").unwrap();
+        std::fs::write(lib.join("C.olean"), b"c").unwrap();
+        let after = olean_snapshot(&base);
+        assert_eq!(compare_snapshots(&before, &after), (2, 1));
+        assert!(after.keys().all(|k| k.starts_with(".lake/")), "{after:?}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
