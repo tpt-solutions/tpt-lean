@@ -66,8 +66,15 @@ writes cache entries yet; the lookup is defined so callers can rely on the shape
   Run `cargo build -p tpt-lean-ffi` and then `go test ./...` in that directory. Go's `vet` reports
   `possible misuse of unsafe.Pointer` for the one `uintptr` to pointer conversion that reads C
   strings; that conversion is the usual way to read foreign memory without cgo.
-- Go with cgo: not written. This machine has no C compiler, so a cgo package could not be built
-  or run here.
+- Go with cgo: `crates/tpt-lean-ffi/tests/go/cgo` calls `tptl_abi_version`, and the three free
+  functions with NULL, through cgo. It builds with MinGW gcc (`C:\msys64\mingw64\bin`) and passes
+  here. Two workarounds were needed on this machine, and both are about spaces in the path. The
+  workspace path has a space, which cgo's flag handling rejects, so the import library
+  (`tpt_lean_ffi.dll.lib`) is copied to a folder without spaces and linked with
+  `CGO_LDFLAGS="-L<folder> -l:tpt_lean_ffi.dll.lib"`. And `go test` runs its binary from a temp
+  folder where Windows does not find the DLL, so the test binary is built with `go test -c` and run
+  from the folder that holds the DLL. Run from `crates/tpt-lean-ffi/tests/go` with
+  `CGO_ENABLED=1`. Without cgo the package is excluded, and the LoadDLL tests run alone.
 
 ## Not in ABI 1
 

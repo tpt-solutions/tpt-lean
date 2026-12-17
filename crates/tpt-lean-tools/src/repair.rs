@@ -640,10 +640,10 @@ mod tests {
         let dir = scratch_dir(&root).unwrap();
         let policy = tpt_lean_adapter::lean_policy(120);
         let mut checker = Checker::start(&tc, &root, 120);
-        if !matches!(checker, Checker::Warm { .. }) {
-            // The server could not start here; the cold path is tested elsewhere.
-            return;
-        }
+        assert!(
+            matches!(checker, Checker::Warm { .. }),
+            "the warm Lean session did not start although lean is installed"
+        );
         for text in [
             "theorem a : 1 = 1 := by rfl\n",
             "theorem b : 1 = 2 := by rfl\n",

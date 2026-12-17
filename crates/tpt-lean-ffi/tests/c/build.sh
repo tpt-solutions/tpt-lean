@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Build and run the C harness with gcc or clang (Linux, macOS, MinGW). Requires
-# `cargo build -p tpt-lean-ffi` first. NOT VERIFIED in this environment: no gcc or clang was
-# available. On Windows with MSVC use build_msvc.bat instead.
+# `cargo build -p tpt-lean-ffi` first. Verified on Linux (gcc, in a rust:1-bookworm container);
+# macOS is not verified. On Windows with MSVC use build_msvc.bat instead.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"

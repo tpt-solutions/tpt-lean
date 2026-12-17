@@ -50,6 +50,15 @@ A recommendation is not a decision: nothing here is implemented unless it says s
   all of them and is deferred by the maintainer.
 - **Blocked in this environment:** marketplace, crates.io and npm accounts.
 
+### Repair goal comparison
+- **Decision:** not built. A candidate replaces a `sorry`/`admit` inside a proof body. Lean accepts
+  it only when it reports no new errors and the file has fewer holes, which already says the goal
+  was closed. Comparing goals would add a sidecar run per candidate and no new verdict.
+
+### Docgen input from LSP symbols
+- **Decision:** not built. The index holds the same symbols (`docgen --from-index`). An LSP source
+  would need a live server per file for no new facts.
+
 ### Validating MCP messages against the official schema
 - **Status:** not decided. The recommendation is to vendor the schema under whichever of MIT or Apache-2.0 the maintainer chooses; that choice is not made here, so nothing is vendored.
 - **Found:** the official MCP schema (`schema/2025-06-18/schema.json` in modelcontextprotocol/modelcontextprotocol) is reachable. Its LICENSE says the project is moving from MIT to Apache-2.0, and new contributions are Apache-2.0. Other MCP-related files may still be MIT.
@@ -69,7 +78,7 @@ A recommendation is not a decision: nothing here is implemented unless it says s
 
 - **CI on GitHub:** run 49946054637 on master (`3a39f90`) passed all nine jobs, including Windows,
   Linux and macOS builds and tests, both Lean integration jobs, and the cargo-deny gate.
-- **Go with cgo:** needs a MinGW-compatible toolchain for the MSVC-built library. Only clang
-  with the MSVC import library is available here. The Go tests run without cgo and pass; the C
-  harness builds with clang and passes.
-- **Linux and macOS shared library:** only the Windows build is verified locally.
+- **Go with cgo:** passes with MinGW gcc from msys64 (see `docs/ffi.md` for the path workarounds). The
+  Go tests without cgo pass; the C harness builds with clang and passes.
+- **Linux and macOS shared library:** Windows and Linux are verified (Linux in a Docker container with
+  gcc). macOS is not verified here.

@@ -198,9 +198,9 @@ Crates: `tpt-lean-ffi`, `tpt-lean-server`
 - [x] No panic unwinding across boundary (`catch_unwind` on every export)
 - [ ] No Rust types across boundary; explicit lengths; explicit ownership. Not audited in this pass; the ABI is C-only and documented in `tpt_lean.h`.
 - [x] Document thread safety per handle type
-- [ ] Tests: C harness, Python ctypes, Go cgo. C harness passes (built with clang against the MSVC import library), Python ctypes and Go without cgo pass. Go cgo still open: needs a MinGW-compatible toolchain (see `docs/decisions.md`).
+- [x] Tests: C harness, Python ctypes, Go cgo. C harness passes (clang against the MSVC import library); Python ctypes and Go without cgo pass; Go cgo passes with MinGW gcc (`crates/tpt-lean-ffi/tests/go/cgo`, run from the DLL folder; see `docs/ffi.md`).
 - [x] FFI tests: memory frees, invalid args, error handling, ABI version, concurrent reads (`tests/abi.rs`, `tests/ffi/test_ffi.py`, `tests/c/harness.c`; C harness not run in this environment, no compiler found)
-- [ ] Windows/Linux/macOS build of shared lib. Windows verified locally (`cargo build -p tpt-lean-ffi`). Linux and macOS: the workspace build and tests succeeded on ubuntu-latest and macos-latest in CI run 49946054637. The shared-library artifact itself was not inspected on those platforms, so this stays open until someone checks the `.so` / `.dylib` output.
+- [ ] Windows/Linux/macOS build of shared lib. Windows verified locally (`cargo build -p tpt-lean-ffi`). Linux verified in a Docker container (`rust:1-bookworm`): the `.so` builds with the C ABI exported, the FFI crate tests pass, and the C harness passes with gcc. macOS is not verified: the `.dylib` build and the harness have not been run on macOS.
 - [ ] Later (tracked, not MVP): build orchestration, profiling, goals, async callbacks, event streams
 - [ ] Optional: header generation (not a blocker)
 
@@ -310,7 +310,7 @@ Crates: `tpt-lean-profile`, `tpt-lean-lsp`, `tpt-lean-docgen`
 - [x] Editor setup docs (VS Code, Neovim, Emacs, Helix) (`docs/editors.md`; settings not yet tried in each editor)
 
 ### tpt-lean-docgen
-- [ ] Input from indexed sources, sidecar JSON, LSP symbols. Done: indexed sources (`docgen --from-index`) and sidecar JSON (`--from-sidecar`). Open: LSP symbols.
+- [ ] Input from indexed sources, sidecar JSON, LSP symbols. Done: indexed sources (`docgen --from-index`) and sidecar JSON (`--from-sidecar`). LSP symbols: decided not to build (`docs/decisions.md`); the index already holds the same symbols.
 - [x] Static HTML output
 - [x] Local search index
 - [x] Dark mode
@@ -429,7 +429,7 @@ Crate: `tpt-lean-wasm`
 
 ### Explicitly open, not doable in this environment
 - [ ] Cache-hit build under 200 ms. Decided (`docs/decisions.md`): Lake still runs on a hit, so this is not met by design.
-- [ ] Go cgo FFI test. Needs a MinGW-compatible toolchain; only clang with the MSVC import library is available here.
+- [x] Go cgo FFI test. Written and passing with MinGW gcc (`crates/tpt-lean-ffi/tests/go/cgo`). Needed two workarounds for spaces in paths; see `docs/ffi.md`.
 - [x] CI green on Windows, Linux and macOS. Verified on GitHub: run 49946054637 (`3a39f90`), all nine jobs succeeded.
 - [ ] Windows job objects for process limits (workspace forbids `unsafe`). Decided (`docs/decisions.md`): not built.
 
@@ -466,7 +466,7 @@ Crate: `tpt-lean-wasm`
 - [x] `demo` and `init --devcontainer` (CLI). Devcontainer JSON is tested for validity.
 - [x] `doctor` checks the Lean version from the project directory (Phase 11).
 - [x] `repair` is slow: one `lean` run per candidate. Done: candidates use a warm `lake serve` session by default (about 0.2 s per candidate after about 10 s of startup on the demo, against about 2 s per run); `--cold` restores per-run checks. Falls back to per-run checks if the session fails; a test checks that the session stays warm.
-- [ ] `repair` goal comparison. `simp?` and `exact?` are done (the suggested tactic is verified and written); comparing goals is not.
+- [ ] `repair` goal comparison. Decided (`docs/decisions.md`): not built. A candidate only replaces a `sorry`/`admit` in a proof body, and Lean accepts it only when it reports no new errors and the file has fewer holes, so a separate goal comparison would add nothing.
 - [x] `drift` flags weakened statements. `drift --statements` compares Lean's elaborated statements per declaration: a gained hypothesis is weakened; a changed conclusion or hypotheses are listed for review. This is a syntactic check, not a proof that the new statement is weaker, and it elaborates each changed file twice.
 - [ ] The devcontainer and CI workflow reference `v0.1.0`, which is not tagged yet (tagging deferred by the maintainer).
 
