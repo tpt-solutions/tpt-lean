@@ -123,3 +123,19 @@ jobs:
         with:
           name: benchmark-results
           path: bench-results.txt
+
+  clients:
+    name: TypeScript client (generated file and runtime test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: The generated client matches the schemas
+        run: python scripts/gen-ts-client.py --check
+      - name: Runtime test (Node type stripping, fake fetch)
+        run: node --experimental-strip-types clients/typescript/client.test.ts
