@@ -1085,3 +1085,203 @@ fn print_build_report(ctx: &Ctx, report: &BuildReport) -> Result<()> {
     }
     ctx.emit_items("build.report", &human, std::slice::from_ref(report))
 }
+
+// ---------------------------------------------------------------- drift, repair, demo
+
+/// `tpt-lean drift [--from REV] [--to REV]`: declarations that gained `sorry`/`admit` between two
+/// git revisions. Exit 1 when any did, so it can gate a pull request. Defaults: `HEAD~1` to `HEAD`.
+pub fn drift_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
+    args.reject_unknown(
+        &["--project", "--from", "--to", "--json"],
+        &["--project", "--from", "--to"],
+    )?;
+    let root = project_root(args)?;
+    let from = args.value("--from")?.unwrap_or_else(|| "HEAD~1".into());
+    let to = args.value("--to")?.unwrap_or_else(|| "HEAD".into());
+    let report = tpt_lean_tools::drift::compare(&root, &from, &to)?;
+    let mut human = format!(
+        "drift {}..{}: {} .lean file(s) changed",
+        report.from, report.to, report.files_compared
+    );
+    for w in &report.weakened {
+        human.push_str(&format!(
+            "\n  + {}: {} gained unfinished proofs ({} -> {})",
+            w.file,
+            w.declaration.as_deref().unwrap_or("(outside a declaration)"),
+            w.before,
+            w.after
+        ));
+    }
+    for i in &report.improved {
+        human.push_str(&format!(
+            "\n  - {}: {} closed unfinished proofs ({} -> {})",
+            i.file,
+            i.declaration.as_deref().unwrap_or("(outside a declaration)"),
+            i.before,
+            i.after
+        ));
+    }
+    if report.ok {
+        human.push_str("\nno declaration gained sorry or admit");
+    }
+    ctx.emit("drift", &human, &report)?;
+    Ok(if report.ok { OK } else { 1 })
+}
+
+/// `tpt-lean repair FILE [--tactic T]... [--apply]`: try tactics at each `sorry`/`admit` and keep
+/// the ones Lean accepts. Dry run unless `--apply`; `--apply` refuses to write a repair that adds
+/// Lean errors.
+pub fn repair_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
+    args.reject_unknown(
+        &["--project", "--tactic", "--apply", "--timeout", "--json"],
+        &["--project", "--tactic", "--timeout"],
+    )?;
+    let root = project_root(args)?;
+    let cfg = load_config(args, &root)?;
+    let timeout = timeout_arg(args, cfg.security.command_timeout_seconds)?;
+    let file = args
+        .positionals(&["--project", "--tactic", "--timeout"])
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::invalid("usage: tpt-lean repair FILE [--tactic T]... [--apply]"))?;
+    let ws = tpt_lean_core::paths::WorkspaceRoot::new(&root)?;
+    let abs = ws.resolve(&file)?;
+    let rel = abs
+        .strip_prefix(ws.path())
+        .unwrap_or(&abs)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let mut opts = tpt_lean_tools::repair::RepairOptions {
+        timeout_seconds: timeout,
+        ..Default::default()
+    };
+    let tactics = args.values("--tactic");
+    if !tactics.is_empty() {
+        opts.tactics = tactics;
+    }
+    let tc = toolchain_or_error()?;
+    ctx.note("repair: every hole costs one lean run per tactic; large files take a while");
+    let report = tpt_lean_tools::repair::repair_file(&tc, ws.path(), &abs, &rel, &opts, &CancelToken::new())?;
+    let apply = args.flag("--apply");
+    if apply && !report.closed.is_empty() {
+        if !report.ok {
+            return Err(Error::new(
+                ErrorCode::Internal,
+                format!(
+                    "not applied: the repair raises Lean errors from {} to {}",
+                    report.errors_before, report.errors_after
+                ),
+            ));
+        }
+        std::fs::write(&abs, &report.patched).map_err(|e| Error::from(e).with_path(&abs))?;
+    }
+    let mut human = format!(
+        "repair {rel}: closed {} of {} hole(s), {} candidate(s) checked",
+        report.closed.len(),
+        report.holes,
+        report.candidates_checked
+    );
+    for item in &report.closed {
+        human.push_str(&format!(
+            "\n  {}:{} {} in {}: {}",
+            item.line,
+            item.column,
+            item.keyword,
+            item.declaration.as_deref().unwrap_or("(outside a declaration)"),
+            item.replacement
+        ));
+    }
+    if !report.closed.is_empty() {
+        human.push_str(if apply {
+            "\nwritten to the file"
+        } else {
+            "\ndry run: pass --apply to write these proofs"
+        });
+    }
+    ctx.emit("repair", &human, &report)?;
+    Ok(if report.ok { OK } else { 1 })
+}
+
+/// The file `demo` writes: two holes Lean can close with the default tactics, and one it cannot.
+const DEMO_SOURCE: &str =
+    "-- Three unfinished proofs. `tpt-lean repair` tries tactics that Lean verifies at\n\
+-- each `sorry` and reports what it can close. Nothing is written until you pass --apply.\n\
+\n\
+theorem two_plus_two : 2 + 2 = 4 := sorry\n\
+\n\
+theorem add_swap (a b : Nat) : a + b = b + a := sorry\n\
+\n\
+theorem depends_on_f (f : Nat -> Nat) (h : forall x, f x = x) : f 3 = 3 := sorry\n";
+
+#[derive(serde::Serialize)]
+struct DemoResult {
+    directory: String,
+    repair: tpt_lean_tools::repair::RepairReport,
+}
+
+/// `tpt-lean demo [DIR]`: scaffold a small project with a file of unfinished proofs, then show
+/// what `repair` closes. Writes only the scaffold; the file is left as it was.
+pub fn demo_cmd(ctx: &Ctx, args: &Args) -> Result<i32> {
+    args.reject_unknown(&["--json"], &[])?;
+    let dir_name = args
+        .positionals(&[])
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "tpt-lean-demo".into());
+    let dir = PathBuf::from(&dir_name);
+    if dir.exists() && std::fs::read_dir(&dir)?.next().is_some() {
+        return Err(Error::invalid(format!("{dir_name} exists and is not empty")).with_path(&dir));
+    }
+    let name = dir
+        .file_name()
+        .map(|n| {
+            n.to_string_lossy()
+                .replace(|c: char| !(c.is_alphanumeric() || c == '_'), "_")
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "demo".into());
+    let tc = toolchain_or_error()?;
+    let mut files = super::project_files(&name, "theorem", false, false, false)?;
+    files.push(("Demo.lean".into(), DEMO_SOURCE.into()));
+    std::fs::create_dir_all(&dir)?;
+    for (file, body) in &files {
+        let path = dir.join(file);
+        std::fs::write(&path, body).map_err(|e| Error::from(e).with_path(&path))?;
+    }
+    let root = dir.canonicalize().map_err(|e| Error::from(e).with_path(&dir))?;
+    let report = tpt_lean_tools::repair::repair_file(
+        &tc,
+        &root,
+        &root.join("Demo.lean"),
+        "Demo.lean",
+        &tpt_lean_tools::repair::RepairOptions::default(),
+        &CancelToken::new(),
+    )?;
+    let mut human = format!(
+        "created {dir_name}/ with Demo.lean ({} unfinished proofs)",
+        report.holes
+    );
+    for item in &report.closed {
+        human.push_str(&format!(
+            "\n  closes {} with `{}`",
+            item.declaration.as_deref().unwrap_or("?"),
+            item.replacement
+        ));
+    }
+    human.push_str(&format!(
+        "\n{} remain unfinished: that is what Lean could not verify with the default tactics",
+        report.remaining
+    ));
+    human.push_str(&format!(
+        "\nnext: cd {dir_name}; tpt-lean repair Demo.lean --apply; tpt-lean sorry-report"
+    ));
+    ctx.emit(
+        "demo",
+        &human,
+        &DemoResult {
+            directory: dir_name,
+            repair: report,
+        },
+    )?;
+    Ok(OK)
+}

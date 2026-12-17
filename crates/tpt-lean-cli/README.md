@@ -27,7 +27,7 @@ Requires Rust 1.82 or newer. Lean and Lake are needed for the commands that run 
 
 | Command | What it does |
 | --- | --- |
-| `init <dir> [--mathlib] [--template NAME]` | create a starter Lean project (`--template mathlib` is an alias for `--mathlib`) |
+| `init <dir> [--mathlib] [--template NAME] [--ci]` | create a starter Lean project (`--template mathlib` is an alias for `--mathlib`; `--ci` writes `.github/workflows/lean.yml`) |
 | `doctor [--fix]` | check Lean, Lake, project, configuration, index, cache, and server socket; `--fix` rebuilds a missing or damaged index |
 | `config show` | print the effective configuration |
 | `fmt [--check \| --diff \| --verify] [paths]` | conservative, idempotent formatter (`--verify` is not implemented) |
@@ -94,8 +94,7 @@ checks the two against each other.
 ## Exit codes
 
 Exit codes come from `tpt-lean-core`'s `ErrorCode::exit_code`. An unknown command is an invalid
-argument (exit 2). Commands that are planned but not built fail with `not_implemented` and exit
-code 10.
+argument (exit 2). Code 10 (`not_implemented`) is reserved; no current command returns it.
 
 ## Output contract
 

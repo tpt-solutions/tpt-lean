@@ -8,6 +8,17 @@ All notable changes to `tpt-lean-cli` are documented here. The format follows
 Initial development version `0.1.0`. Not yet published; see [PUBLISHING.md](../../PUBLISHING.md).
 
 ### Added
+- `drift [--from REV] [--to REV]`: declarations that gained or lost `sorry`/`admit` between two git
+  revisions; exit 1 when one gained an unfinished proof.
+- `repair FILE [--tactic T]... [--apply]`: tries tactics at each `sorry`/`admit` and keeps those Lean
+  accepts; dry run by default.
+- `demo [DIR]`: scaffolds a sample project with unfinished proofs and shows what `repair` closes.
+- `init --devcontainer`: writes `.devcontainer/devcontainer.json`.
+- `init <dir> --ci` writes `.github/workflows/lean.yml`, which runs the tpt-lean composite action
+  (`tpt-solutions/tpt-lean@v0.1.0`). With `--mathlib` it also installs elan and fetches the Mathlib
+  cache. The action tag must be published before the workflow can run.
+- `doctor` reports the Lean version as seen from the project directory, and prints the fix when it
+  does not match `lean-toolchain`. It also warns when the built sidecar pins a different Lean.
 - `tpt-lean` and `tlean` binaries with the same behavior.
 - Commands: `init`, `doctor` (with `--fix`), `config show`, `fmt` (with `--check`, `--diff`),
   `index` (including `sidecar`), `search` (with `--from`, `--type`, `--goal-at`), `check`, `goals`
@@ -58,5 +69,6 @@ Initial development version `0.1.0`. Not yet published; see [PUBLISHING.md](../.
   `not_implemented`.
 
 ### Known limitations
-- `profile --flamegraph` and `fmt --verify` are not implemented; they exit with code 10.
+- `profile --flamegraph` writes folded stacks for flamegraph.pl or inferno; it does not render an SVG itself.
+- `fmt --verify` runs Lean and writes only when no new errors appear.
 - The VS Code extension has not been run in a VS Code host.

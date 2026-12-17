@@ -79,12 +79,21 @@ the same exit code.
 
 ## Project and environment
 
-- `init <dir> [--mathlib] [--template NAME]`: create a starter project with `lakefile.lean`,
+- `init <dir> [--mathlib] [--template NAME] [--ci] [--devcontainer]`: create a starter project with `lakefile.lean`,
   `lean-toolchain`, `Main.lean`, `tpt-lean.toml`, `.gitignore` and `README.md`. Templates:
   `default`, `theorem`, `teaching`, `library`, and `mathlib` (the same as `--mathlib`). With
   `--mathlib`, the project requires Mathlib at the tag matching the tested Lean release (`v4.36.0`)
   and pins `lean-toolchain` to it. A full Mathlib build is not run by `init`. The directory name
   may use letters, digits, `_` and `-`.
+  `--ci` adds `.github/workflows/lean.yml`, which calls the tpt-lean composite action
+  (`tpt-solutions/tpt-lean@v0.1.0`) and uploads diagnostics to code scanning; with `--mathlib` it
+  also installs elan and fetches the Mathlib cache first. `--devcontainer` adds
+  `.devcontainer/devcontainer.json` (Lean 4 extension, elan, and tpt-lean installed when the
+  container is created). Both refer to the `v0.1.0` release tag, which must be published before
+  the workflow or devcontainer can install tpt-lean.
+- `demo [DIR]`: scaffolds a small project (default `tpt-lean-demo`) with `Demo.lean`, which has
+  three unfinished proofs, and runs `repair` on it as a dry run. Writes only the scaffold. Needs
+  Lean.
 - `doctor [--fix]`: checks Lean and Lake, the toolchain pin, the project configuration, the dependency
   cache, Mathlib, write permissions, the index, the cache, the server socket, and whether the
   language server starts and stops. A `lean-version` check warns when the Lean on `PATH` differs
@@ -244,6 +253,20 @@ These commands run Lean or Lake.
   the result. `--json` prints the CI report; `--sarif` prints a SARIF 2.1.0 log for code-scanning
   tools. Exit 1 when the build failed. `scripts/validate-sarif.py` checks the SARIF output against
   the official schema.
+- `drift [--from REV] [--to REV]`: lists the declarations whose `sorry` or `admit` count went up
+  (`weakened`) or down (`improved`) between two git revisions, for `.lean` files that changed.
+  Defaults to `HEAD~1` to `HEAD`. Reads the revisions with `git show`, so the working tree is not
+  touched. Exit 1 when any declaration gained an unfinished proof. The count is textual, so it
+  does not see `sorry` introduced by a macro, and it does not compare statements. Revisions must be
+  plain names (no leading `-`).
+- `repair FILE [--tactic T]... [--apply] [--timeout S]`: for each `sorry` or `admit` in FILE, tries
+  the tactics in order (default `rfl`, `simp`, `omega`, `decide`, `simp?`, `exact?`; `--tactic`
+  replaces the list) and keeps the first one that Lean accepts. For `simp?` and `exact?`, Lean's
+  "Try this:" suggestion is verified and written in place of the `?` form. A candidate is accepted only when Lean reports no new
+  errors, no new `sorry` warnings, and the file has fewer `sorry`/`admit` tokens. In tactic
+  position the tactic replaces the keyword; in term position it becomes `by TACTIC`. Each try
+  costs one `lean` run, so a large file takes a long time. Dry run unless `--apply`; `--apply`
+  refuses to write a repair that adds Lean errors. Exit 1 when it added errors.
 - `bisect [--axis commits|imports|flags] [--timeout S]`: finds the first failing candidate with a
   `lake build` check per probe. Any other `--axis` value is an invalid argument (exit 2).
   - `--axis commits` (default): `--good REV --bad REV`. The first failing commit between two

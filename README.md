@@ -17,7 +17,7 @@ object) or `--ndjson` (one record per line). The binaries are `tpt-lean` and `tl
 
 | Command | What it does |
 | --- | --- |
-| `init <dir> [--mathlib] [--template NAME]` | create a starter Lean project |
+| `init <dir> [--mathlib] [--template NAME] [--ci]` | create a starter Lean project; `--ci` adds a GitHub Actions workflow |
 | `doctor [--fix]` | check Lean, Lake, project, config, index, and cache; `--fix` rebuilds a missing or damaged index |
 | `config show` | print the effective configuration |
 | `fmt [--check\|--diff\|--verify] [paths]` | conservative, idempotent formatter |
@@ -35,6 +35,9 @@ object) or `--ndjson` (one record per line). The binaries are `tpt-lean` and `tl
 | `docgen [--out DIR]` | documentation from the sources |
 | `ci [--json\|--sarif]` | run the project checks as one CI job |
 | `bisect --good REV --bad REV` | first failing git commit |
+| `drift [--from REV] [--to REV]` | declarations that gained `sorry`/`admit` between git revisions (exit 1 if any) |
+| `repair FILE [--apply]` | close `sorry`/`admit` with tactics Lean verifies; dry run unless `--apply` |
+| `demo [DIR]` | scaffold a sample project and show what `repair` closes |
 | `clean` | `lake clean` |
 | `upgrade --to VERSION [--apply]` | plan a `lean-toolchain` change and the Mathlib pin to update; `--apply` runs `lake build` and restores the file if it fails |
 | `cache status\|prune\|export DIR\|import DIR` | the global build cache |
