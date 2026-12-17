@@ -105,7 +105,9 @@ tpt-lean-tools = "0.1"
 - Bisect is approximate across merges and assumes monotone failure.
 - SARIF output is checked structurally in the crate. The official schema check is in
   `scripts/validate-sarif.py`.
-- CI cache statistics are placeholders.
+- CI cache statistics are a single probe taken before `lake build`: `hits` is 1 when a successful
+  build with the same key is already recorded, `misses` is 1 otherwise. They do not count the
+  file-level cache hits that happen during the run.
 - Memory limits for child processes are enforced by the sampling watchdog in `tpt-lean-adapter`
   (see that crate's limits).
 

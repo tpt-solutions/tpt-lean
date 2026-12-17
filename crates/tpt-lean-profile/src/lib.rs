@@ -3,9 +3,11 @@
 //! `trace.profiler` output, tactic totals, slowest-declaration ranking, JSON reports, and
 //! comparison of two reports.
 //!
-//! Not implemented: memory tracking, flamegraphs, slow-import detection, dependency graphs.
-//! Build-step and cache reports are produced by the CLI (`profile --build`), not by this crate.
-//! The gaps are listed in [`ProfileReport::notes`].
+//! Provides: per-file and per-declaration timing, tactic totals, process-tree peak memory,
+//! folded flamegraph stacks, import timing and the import dependency graph.
+//! Not measured: per-declaration memory, and build-step or cache reports (those are produced by
+//! the CLI as `profile --build`, not by this crate). The remaining gaps are listed in
+//! [`ProfileReport::notes`].
 
 mod analysis;
 mod report;

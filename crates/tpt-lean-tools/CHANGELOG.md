@@ -23,6 +23,7 @@ Initial development version `0.1.0`. Not yet published; see [PUBLISHING.md](../.
 
 ### Known limitations
 - Import analysis matches identifier text, not elaborated names.
-- Bisect does not cover dependency versions, Mathlib updates, compiler flags, or import changes.
+- Bisect covers git commits, import sets (`--axis imports`) and compiler flags (`--axis flags`). It does not cover dependency versions or Mathlib updates.
 - The crate checks SARIF structure only; the official schema check runs from `scripts/`.
-- CI cache statistics are placeholders.
+- CI cache statistics are a single probe taken before `lake build` (`hits` or `misses` is 1), not
+  per-file counts from the run.

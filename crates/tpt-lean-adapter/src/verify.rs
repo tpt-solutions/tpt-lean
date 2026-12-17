@@ -122,6 +122,21 @@ fn check_file(
             ),
         ));
     }
+    // A failing exit with no parsed error is Lean failing to run (missing toolchain, bad install),
+    // not a clean check. Treating it as "no errors" would let a format change through unverified.
+    let has_error = result.diagnostics.iter().any(|d| d.severity == Severity::Error);
+    if out.exit_code != Some(0) && !has_error {
+        let detail = out.stderr.trim();
+        let detail: String = detail.chars().take(300).collect();
+        return Err(Error::new(
+            ErrorCode::Io,
+            format!(
+                "lean exited without a checkable result for {} (exit {:?}): {detail}",
+                file.display(),
+                out.exit_code
+            ),
+        ));
+    }
     Ok(result.diagnostics)
 }
 

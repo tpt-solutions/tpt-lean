@@ -48,15 +48,15 @@ tpt-lean-profile = "0.1"
 
 ## Limits
 
-Not implemented, and listed in each report's `notes`:
+Not measured, and listed in each report's `notes`:
 
-- memory tracking,
-- flamegraph output (`tpt-lean profile --flamegraph` returns `not_implemented`),
-- slow-import detection,
-- dependency bottleneck graphs.
+- per-declaration memory (memory is the peak resident size of the whole Lean process tree),
+- tactic timing per declaration (tactic totals are per file),
+- import load cost, unless requested with `--imports` (one approximate run per import).
 
 Build-step timing and cache hit/miss reports are produced by the CLI (`tpt-lean profile --build`),
-not by this crate.
+not by this crate. Flamegraph output (`--flamegraph`) and the dependency graph (`--graph`) are
+available from the CLI.
 
 The MCP server exposes this crate as the `tpt_lean_profile_file` tool, gated by `security.allow_build`.
 
