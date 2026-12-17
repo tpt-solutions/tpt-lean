@@ -47,6 +47,11 @@ A recommendation is not a decision: nothing here is implemented unless it says s
   all of them and is deferred by the maintainer.
 - **Blocked in this environment:** marketplace, crates.io and npm accounts.
 
+### Validating MCP messages against the official schema
+- **Found:** the official MCP schema (`schema/2025-06-18/schema.json` in modelcontextprotocol/modelcontextprotocol) is reachable. Its LICENSE says the project is moving from MIT to Apache-2.0, and new contributions are Apache-2.0. Other MCP-related files may still be MIT.
+- **Options:** (a) vendor the schema under `crates/tpt-lean-mcp/tests/` with its LICENSE and a NOTICE line, then validate in tests with a validator crate (`jsonschema` is MIT, so it passes `deny.toml`); (b) validate against a schema file fetched only in a manual check, not in the test suite.
+- **Recommendation:** (a), vendoring the 2025-06-18 version under whichever of MIT or Apache-2.0 the maintainer picks. The schema is data, not code, but the choice of license is yours to make.
+
 ### Which client languages to generate
 - **Done:** TypeScript (`clients/typescript`, generated from the schemas, type-checked with
   `tsc --strict`, runtime-tested with Node 22).
@@ -58,8 +63,8 @@ A recommendation is not a decision: nothing here is implemented unless it says s
 
 ## Verified environment limits
 
-- **CI on GitHub** (Windows, Linux, macOS jobs; benchmarks; lean-integration): workflows are
-  written and checked locally, but have never run on GitHub. This needs a push.
+- **CI on GitHub:** run 49946054637 on master (`3a39f90`) passed all nine jobs, including Windows,
+  Linux and macOS builds and tests, both Lean integration jobs, and the cargo-deny gate.
 - **Go with cgo:** needs a MinGW-compatible toolchain for the MSVC-built library. Only clang
   with the MSVC import library is available here. The Go tests run without cgo and pass; the C
   harness builds with clang and passes.

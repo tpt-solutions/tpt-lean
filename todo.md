@@ -200,7 +200,7 @@ Crates: `tpt-lean-ffi`, `tpt-lean-server`
 - [x] Document thread safety per handle type
 - [ ] Tests: C harness, Python ctypes, Go cgo. C harness passes (built with clang against the MSVC import library), Python ctypes and Go without cgo pass. Go cgo still open: needs a MinGW-compatible toolchain (see `docs/decisions.md`).
 - [x] FFI tests: memory frees, invalid args, error handling, ABI version, concurrent reads (`tests/abi.rs`, `tests/ffi/test_ffi.py`, `tests/c/harness.c`; C harness not run in this environment, no compiler found)
-- [ ] Windows/Linux/macOS build of shared lib. Windows verified locally (`cargo build -p tpt-lean-ffi`); Linux and macOS are CI-only and not run.
+- [ ] Windows/Linux/macOS build of shared lib. Windows verified locally (`cargo build -p tpt-lean-ffi`). Linux and macOS: the workspace build and tests succeeded on ubuntu-latest and macos-latest in CI run 49946054637. The shared-library artifact itself was not inspected on those platforms, so this stays open until someone checks the `.so` / `.dylib` output.
 - [ ] Later (tracked, not MVP): build orchestration, profiling, goals, async callbacks, event streams
 - [ ] Optional: header generation (not a blocker)
 
@@ -251,7 +251,7 @@ Crate: `tpt-lean-mcp` (hand-written over serde_json)
 - [x] Optional prompts: explain_lean_error, find_lemma_for_goal, reduce_proof_timeout, suggest_imports, summarize_proof_state
 - [x] Local HTTP/SSE transport
 - [x] Permission model (default read-only, explicit write/build/profile)
-- [ ] Tests: schema validation, permission enforcement, streaming cancellation, timeouts. Timeout test added (`check_file_reports_a_timeout_instead_of_a_result`). Open: validation against the official MCP JSON schemas, which means vendoring a third-party schema and a license review.
+- [ ] Tests: schema validation, permission enforcement, streaming cancellation, timeouts. Timeout test added (`check_file_reports_a_timeout_instead_of_a_result`). Open: validation against the official MCP JSON schemas. The schema is fetched and reachable, but its license is changing from MIT to Apache-2.0, so vendoring it is a maintainer decision (`docs/decisions.md`).
 - [x] Client setup docs (Claude Code, Claude Desktop, other MCP clients) (`docs/mcp.md`; Desktop config not yet tested)
 
 ---
@@ -383,7 +383,7 @@ Crate: `tpt-lean-wasm`
 - [x] Index and cache treated as acceleration only; Lean is the source of truth
 - [x] No Apache-only (or other disallowed) dependency in the tree
 - [x] Unit, golden, integration, FFI, and MCP/API schema tests in place (spec section 17) (unit and golden present; no Lean integration, FFI or MCP tests)
-- [ ] Windows, Linux, macOS all green in CI. Needs a push to GitHub; the workflows are written and checked locally.
+- [x] Windows, Linux, macOS all green in CI. Verified on GitHub: run 49946054637 (master, `3a39f90`): Build and test on windows-latest, ubuntu-latest and macos-latest all succeeded.
 
 ---
 
@@ -430,7 +430,7 @@ Crate: `tpt-lean-wasm`
 ### Explicitly open, not doable in this environment
 - [ ] Cache-hit build under 200 ms. Design decision: Lake still runs on a hit (`docs/decisions.md`).
 - [ ] Go cgo FFI test. Needs a MinGW-compatible toolchain; only clang with the MSVC import library is available here.
-- [ ] CI green on Windows, Linux and macOS. Needs a push to GitHub.
+- [x] CI green on Windows, Linux and macOS. Verified on GitHub: run 49946054637 (`3a39f90`), all nine jobs succeeded.
 - [ ] Windows job objects for process limits (workspace forbids `unsafe`). Decision recorded in `docs/decisions.md`.
 
 ---
