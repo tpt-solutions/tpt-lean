@@ -16,6 +16,7 @@
 #ifndef TPT_LEAN_H
 #define TPT_LEAN_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -64,12 +65,19 @@ void tptl_search_results_free(TptlSearchResults* results);
  * tptl_string_free. Returns TPTL_ERR_INVALID_ARGUMENT when the input cannot be formatted
  * safely (uncertain syntax); nothing is written in that case. */
 TptlStatus tptl_format_text(TptlContext* ctx, const char* input, char** out_formatted);
+/* As tptl_format_text, but the input is exactly `len` bytes and may be empty. The input must be
+ * valid UTF-8 and must not contain a NUL byte: a NUL is rejected with TPTL_ERR_INVALID_ARGUMENT,
+ * where tptl_format_text would stop reading at it. */
+TptlStatus tptl_format_text_n(TptlContext* ctx, const char* input, size_t len,
+                              char** out_formatted);
 
 /* Parse Lean source. On success *out_json is a JSON object owned by the caller (free with
  * tptl_string_free) with keys: source_len, tokens [{kind,start,end}], imports
  * [{module,line,start,end}], symbols [{name,short_name,kind,namespace,line,docstring,
  * is_private,start,end}], uncertain [{reason,start,end}]. Offsets are UTF-8 byte offsets. */
 TptlStatus tptl_syntax_parse(TptlContext* ctx, const char* source, char** out_json);
+/* As tptl_syntax_parse, with the same rules as tptl_format_text_n for the `len`-byte source. */
+TptlStatus tptl_syntax_parse_n(TptlContext* ctx, const char* source, size_t len, char** out_json);
 
 /* Parse Lean CLI output text. On success *out_json is {"diagnostics":[{file,line,column,
  * severity,message}]} owned by the caller (free with tptl_string_free). Unrecognised lines

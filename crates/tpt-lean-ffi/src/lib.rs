@@ -118,6 +118,27 @@ unsafe fn c_str<'a>(p: *const c_char, what: &str) -> Result<&'a str, (TptlStatus
         .map_err(|_| (TptlStatus::InvalidArgument, format!("{what} is not valid UTF-8")))
 }
 
+/// A byte string of `len` bytes, for the `_n` entry points. It must be valid UTF-8 and contain no
+/// NUL byte, since Lean source never contains one and a NUL would otherwise hide the rest.
+///
+/// # Safety
+/// `p` must be null with `len` 0, or point to `len` readable bytes that stay valid for the call.
+unsafe fn c_bytes<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a str, (TptlStatus, String)> {
+    if p.is_null() {
+        if len == 0 {
+            return Ok("");
+        }
+        return Err((TptlStatus::InvalidArgument, format!("{what} is null")));
+    }
+    // SAFETY: non-null, and the caller promises `len` readable bytes (see above).
+    let bytes = unsafe { std::slice::from_raw_parts(p as *const u8, len) };
+    if bytes.contains(&0) {
+        return Err((TptlStatus::InvalidArgument, format!("{what} contains a NUL byte")));
+    }
+    std::str::from_utf8(bytes)
+        .map_err(|_| (TptlStatus::InvalidArgument, format!("{what} is not valid UTF-8")))
+}
+
 /// Store an owned string in `*out`. The caller frees it with `tptl_string_free`.
 ///
 /// # Safety
@@ -299,12 +320,40 @@ pub unsafe extern "C" fn tptl_format_text(
         }
         // SAFETY: `input` is null or a valid C string (checked by `c_str`).
         let text = unsafe { c_str(input, "input")? };
-        let out =
-            tpt_lean_fmt::format_text(text).map_err(|e| (TptlStatus::InvalidArgument, e.to_string()))?;
-        // SAFETY: `out_formatted` is non-null and writable (checked above).
-        unsafe { write_string(out_formatted, out.output)? };
-        Ok(())
+        // SAFETY: `out_formatted` is non-null (checked above).
+        unsafe { format_to(text, out_formatted) }
     })
+}
+
+/// `tptl_format_text_n`: like [`tptl_format_text`], but the input is `len` bytes, so it may not
+/// contain NUL. A source with an embedded NUL is rejected rather than cut short.
+#[no_mangle]
+pub unsafe extern "C" fn tptl_format_text_n(
+    ctx: *mut TptlContext,
+    input: *const c_char,
+    len: usize,
+    out_formatted: *mut *mut c_char,
+) -> TptlStatus {
+    guard(ctx, || {
+        if out_formatted.is_null() {
+            return Err((TptlStatus::InvalidArgument, "out_formatted is null".into()));
+        }
+        // SAFETY: `input` points to `len` readable bytes, or is null with `len` 0 (checked).
+        let text = unsafe { c_bytes(input, len, "input")? };
+        // SAFETY: `out_formatted` is non-null (checked above).
+        unsafe { format_to(text, out_formatted) }
+    })
+}
+
+/// Format `text` and store the result in `*out_formatted`.
+///
+/// # Safety
+/// `out_formatted` must be non-null and writable.
+unsafe fn format_to(text: &str, out_formatted: *mut *mut c_char) -> Result<(), (TptlStatus, String)> {
+    let out = tpt_lean_fmt::format_text(text).map_err(|e| (TptlStatus::InvalidArgument, e.to_string()))?;
+    // SAFETY: `out_formatted` is non-null and writable (checked above).
+    unsafe { write_string(out_formatted, out.output)? };
+    Ok(())
 }
 
 /// Parse Lean source into a JSON document: `source_len`, `tokens` (kind, start, end byte
@@ -322,47 +371,74 @@ pub unsafe extern "C" fn tptl_syntax_parse(
         }
         // SAFETY: `source` is null or a valid C string (checked by `c_str`).
         let src = unsafe { c_str(source, "source")? };
-        let parsed = tpt_lean_syntax::parse(src);
-        let tokens: Vec<Value> = parsed
-            .tokens
-            .iter()
-            .map(|t| json!({ "kind": format!("{:?}", t.kind), "start": t.range.start, "end": t.range.end }))
-            .collect();
-        let imports: Vec<Value> = parsed
-            .imports
-            .iter()
-            .map(
-                |i| json!({ "module": i.module, "line": i.line, "start": i.range.start, "end": i.range.end }),
-            )
-            .collect();
-        let symbols: Vec<Value> = parsed
-            .symbols
-            .iter()
-            .map(|s| {
-                json!({
-                    "name": s.name, "short_name": s.short_name, "kind": s.kind,
-                    "namespace": s.namespace, "line": s.line,
-                    "docstring": s.docstring, "is_private": s.is_private,
-                    "start": s.range.start, "end": s.range.end,
-                })
-            })
-            .collect();
-        let uncertain: Vec<Value> = parsed
-            .uncertain
-            .iter()
-            .map(|u| json!({ "reason": u.reason, "start": u.range.start, "end": u.range.end }))
-            .collect();
-        let doc = json!({
-            "source_len": parsed.source_len,
-            "tokens": tokens,
-            "imports": imports,
-            "symbols": symbols,
-            "uncertain": uncertain,
-        });
-        // SAFETY: `out_json` is non-null and writable (checked above).
-        unsafe { write_string(out_json, doc.to_string())? };
-        Ok(())
+        // SAFETY: `out_json` is non-null (checked above).
+        unsafe { syntax_to_json(src, out_json) }
     })
+}
+
+/// `tptl_syntax_parse_n`: like [`tptl_syntax_parse`], but the source is `len` bytes, so it may
+/// not contain NUL. A source with an embedded NUL is rejected rather than cut short.
+#[no_mangle]
+pub unsafe extern "C" fn tptl_syntax_parse_n(
+    ctx: *mut TptlContext,
+    source: *const c_char,
+    len: usize,
+    out_json: *mut *mut c_char,
+) -> TptlStatus {
+    guard(ctx, || {
+        if out_json.is_null() {
+            return Err((TptlStatus::InvalidArgument, "out_json is null".into()));
+        }
+        // SAFETY: `source` points to `len` readable bytes, or is null with `len` 0 (checked).
+        let src = unsafe { c_bytes(source, len, "source")? };
+        // SAFETY: `out_json` is non-null (checked above).
+        unsafe { syntax_to_json(src, out_json) }
+    })
+}
+
+/// Parse `src` and store the JSON document in `*out_json`.
+///
+/// # Safety
+/// `out_json` must be non-null and writable.
+unsafe fn syntax_to_json(src: &str, out_json: *mut *mut c_char) -> Result<(), (TptlStatus, String)> {
+    let parsed = tpt_lean_syntax::parse(src);
+    let tokens: Vec<Value> = parsed
+        .tokens
+        .iter()
+        .map(|t| json!({ "kind": format!("{:?}", t.kind), "start": t.range.start, "end": t.range.end }))
+        .collect();
+    let imports: Vec<Value> = parsed
+        .imports
+        .iter()
+        .map(|i| json!({ "module": i.module, "line": i.line, "start": i.range.start, "end": i.range.end }))
+        .collect();
+    let symbols: Vec<Value> = parsed
+        .symbols
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name, "short_name": s.short_name, "kind": s.kind,
+                "namespace": s.namespace, "line": s.line,
+                "docstring": s.docstring, "is_private": s.is_private,
+                "start": s.range.start, "end": s.range.end,
+            })
+        })
+        .collect();
+    let uncertain: Vec<Value> = parsed
+        .uncertain
+        .iter()
+        .map(|u| json!({ "reason": u.reason, "start": u.range.start, "end": u.range.end }))
+        .collect();
+    let doc = json!({
+        "source_len": parsed.source_len,
+        "tokens": tokens,
+        "imports": imports,
+        "symbols": symbols,
+        "uncertain": uncertain,
+    });
+    // SAFETY: `out_json` is non-null and writable (checked above).
+    unsafe { write_string(out_json, doc.to_string())? };
+    Ok(())
 }
 
 /// Parse Lean CLI output (`file:line:col: severity: message` records) into JSON:

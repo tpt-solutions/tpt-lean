@@ -28,8 +28,10 @@ Build: `cargo build -p tpt-lean-ffi` produces `tpt_lean_ffi.dll` / `libtpt_lean_
 | `tptl_index_open` / `tptl_index_free` | Open the index of the project containing a path. |
 | `tptl_search_query` | Search an index. Limit 0 means 10; values above 1000 are clamped. |
 | `tptl_search_results_to_json` / `tptl_search_results_free` | Result JSON, valid until freed. |
-| `tptl_format_text` | Format Lean source; refuses uncertain syntax. |
-| `tptl_syntax_parse` | JSON: `source_len`, `tokens`, `imports`, `symbols`, `uncertain`. Byte offsets. |
+| `tptl_format_text` | Format Lean source; refuses uncertain syntax. Input is NUL-terminated: it stops at the first NUL byte. |
+| `tptl_format_text_n` | As above, with an explicit length (`size_t`). A NUL byte inside the input is an error. Added in ABI 1 (additive). |
+| `tptl_syntax_parse` | JSON: `source_len`, `tokens`, `imports`, `symbols`, `uncertain`. Byte offsets. NUL-terminated input, as above. |
+| `tptl_syntax_parse_n` | As `tptl_syntax_parse`, with an explicit length and the same NUL rule as `tptl_format_text_n`. |
 | `tptl_diagnostics_parse` | Parse Lean CLI output into `{"diagnostics": [...]}`. |
 | `tptl_cache_query` | Look up `<global cache>/entries/<digest>.json`. Read-only. |
 | `tptl_string_free` | Free any owned string. |

@@ -8,6 +8,11 @@ All notable changes to `tpt-lean-ffi` are documented here. The format follows
 Initial development version `0.1.0`. Not yet published; see [PUBLISHING.md](../../PUBLISHING.md).
 
 ### Added
+- `tptl_format_text_n` and `tptl_syntax_parse_n`: the source is passed with an explicit length. A
+  NUL byte inside it is an error (`TPTL_ERR_INVALID_ARGUMENT`). The NUL-terminated functions stop at
+  the first NUL, which the audit found could silently format or parse only a prefix. The new
+  functions are additive, so ABI version 1 is unchanged.
+- Go cgo test (`tests/go/cgo`), built with MinGW gcc and run from the DLL folder.
 - Go binding tests without cgo (`tests/go`): six tests load the Windows DLL with
   `syscall.LoadDLL` and pass against the debug build.
 - C ABI built as `cdylib`, `staticlib`, and `rlib`.

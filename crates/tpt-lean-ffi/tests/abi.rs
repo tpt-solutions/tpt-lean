@@ -305,3 +305,41 @@ fn status_codes_are_stable() {
         assert!(header.contains(&format!("{name} = {value}")), "{name}");
     }
 }
+
+#[test]
+fn explicit_length_variants_reject_embedded_nul_instead_of_truncating() {
+    let ctx = new_ctx();
+    let mut out: *mut c_char = ptr::null_mut();
+    // A NUL inside the source: the C-string entry point would read only "def a := 1 ".
+    let with_nul = b"def a := 1\0def b := 2";
+    let st = unsafe { tptl_format_text_n(ctx, with_nul.as_ptr().cast(), with_nul.len(), &mut out) };
+    expect_invalid(ctx, "format_text_n", st, "NUL byte");
+    assert!(out.is_null());
+    let st = unsafe { tptl_syntax_parse_n(ctx, with_nul.as_ptr().cast(), with_nul.len(), &mut out) };
+    expect_invalid(ctx, "syntax_parse_n", st, "NUL byte");
+    assert!(out.is_null());
+
+    // Without a NUL the length-based call formats the whole input, and the owned result is freed.
+    let text = b"def x := 1   \n";
+    let st = unsafe { tptl_format_text_n(ctx, text.as_ptr().cast(), text.len(), &mut out) };
+    assert_eq!(st, TptlStatus::Ok, "{}", last_error(ctx));
+    let formatted = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
+    assert_eq!(formatted, "def x := 1\n");
+    unsafe { tptl_string_free(out) };
+
+    // Zero length with a null pointer is an empty source, not an error.
+    let mut empty: *mut c_char = ptr::null_mut();
+    let st = unsafe { tptl_format_text_n(ctx, ptr::null(), 0, &mut empty) };
+    assert_eq!(st, TptlStatus::Ok, "{}", last_error(ctx));
+    unsafe { tptl_string_free(empty) };
+
+    // A non-null pointer with a null output is still an argument error.
+    let st = unsafe { tptl_format_text_n(ctx, text.as_ptr().cast(), text.len(), ptr::null_mut()) };
+    expect_invalid(ctx, "format_text_n out", st, "out_formatted is null");
+
+    // Bytes that are not UTF-8 are rejected, as for the C-string entry point.
+    let bad = [0xffu8, 0xfe];
+    let st = unsafe { tptl_format_text_n(ctx, bad.as_ptr().cast(), bad.len(), &mut out) };
+    expect_invalid(ctx, "format_text_n utf8", st, "not valid UTF-8");
+    unsafe { tptl_context_free(ctx) };
+}

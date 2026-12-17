@@ -196,7 +196,7 @@ Crates: `tpt-lean-ffi`, `tpt-lean-server`
 - [x] Cache query
 - [x] Stable error codes (`TptlStatus`)
 - [x] No panic unwinding across boundary (`catch_unwind` on every export)
-- [ ] No Rust types across boundary; explicit lengths; explicit ownership. Not audited in this pass; the ABI is C-only and documented in `tpt_lean.h`.
+- [x] No Rust types across boundary; explicit lengths; explicit ownership. Audited. Types are C-only (`tpt_lean.h`); ownership is explicit (every returned string is freed with `tptl_string_free`, handles with their `*_free`). The audit found that the NUL-terminated source inputs silently cut the source at an embedded NUL. Fixed by additive `tptl_format_text_n` and `tptl_syntax_parse_n`, which take a length and reject NUL bytes (tests in `tests/abi.rs` and the C harness).
 - [x] Document thread safety per handle type
 - [x] Tests: C harness, Python ctypes, Go cgo. C harness passes (clang against the MSVC import library); Python ctypes and Go without cgo pass; Go cgo passes with MinGW gcc (`crates/tpt-lean-ffi/tests/go/cgo`, run from the DLL folder; see `docs/ffi.md`).
 - [x] FFI tests: memory frees, invalid args, error handling, ABI version, concurrent reads (`tests/abi.rs`, `tests/ffi/test_ffi.py`, `tests/c/harness.c`; C harness not run in this environment, no compiler found)

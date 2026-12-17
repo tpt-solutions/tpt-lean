@@ -29,6 +29,19 @@ static void test_format_round_trip(TptlContext* ctx) {
   tptl_string_free(out);
 }
 
+static void test_explicit_length_rejects_nul(TptlContext* ctx) {
+  /* The _n variants take a length, so an embedded NUL is an error instead of a silent cut. */
+  char* out = NULL;
+  const char with_nul[] = "def a := 1\0def b := 2";
+  TptlStatus st = tptl_format_text_n(ctx, with_nul, sizeof(with_nul) - 1, &out);
+  CHECK(st == TPTL_ERR_INVALID_ARGUMENT, "embedded NUL must be TPTL_ERR_INVALID_ARGUMENT");
+  CHECK(out == NULL, "out must stay NULL on a NUL error");
+  st = tptl_format_text_n(ctx, "def x := 1   \n", strlen("def x := 1   \n"), &out);
+  CHECK(st == TPTL_OK, "format_text_n should succeed");
+  CHECK(out != NULL && strcmp(out, "def x := 1\n") == 0, "format_text_n result mismatch");
+  tptl_string_free(out);
+}
+
 static void test_error_text(TptlContext* ctx) {
   char* out = NULL;
   TptlStatus st = tptl_format_text(ctx, NULL, &out);
@@ -72,6 +85,7 @@ int main(void) {
     return 1;
   }
   test_format_round_trip(ctx);
+  test_explicit_length_rejects_nul(ctx);
   test_error_text(ctx);
   test_null_free();
   test_syntax_and_diagnostics(ctx);
