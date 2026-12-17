@@ -156,6 +156,14 @@ Each fills `{{argument}}` placeholders and points the model at the tools to use.
 - Errors. An unknown tool name is a JSON-RPC error (`-32602`). A failed tool call is a tool result with
   `isError: true`, so the model can read the message. Batch requests are rejected.
 
+## Checking the replies against the MCP schema
+
+`scripts/validate-mcp.py --exe PATH/TO/tpt-lean --project DIR` starts the stdio server, sends
+`initialize`, `tools/list`, two tool calls that need no Lean, and one unknown method, and checks each
+reply against the official MCP 2025-06-18 JSON schema (the envelope, and the `result` type for each
+request). It needs `pip install jsonschema`. The schema is downloaded on first use into the temp
+directory; it is not vendored in this repository.
+
 ## HTTP transport
 
 `serve_http` listens on a loopback address only and fails before binding otherwise. Protocol:

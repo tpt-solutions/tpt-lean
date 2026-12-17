@@ -251,7 +251,7 @@ Crate: `tpt-lean-mcp` (hand-written over serde_json)
 - [x] Optional prompts: explain_lean_error, find_lemma_for_goal, reduce_proof_timeout, suggest_imports, summarize_proof_state
 - [x] Local HTTP/SSE transport
 - [x] Permission model (default read-only, explicit write/build/profile)
-- [ ] Tests: schema validation, permission enforcement, streaming cancellation, timeouts. Timeout test added (`check_file_reports_a_timeout_instead_of_a_result`). Open: validation against the official MCP JSON schemas. The schema is fetched and reachable, but its license is changing from MIT to Apache-2.0, so vendoring it is a maintainer decision (`docs/decisions.md`).
+- [x] Tests: schema validation, permission enforcement, streaming cancellation, timeouts. Timeout test added (`check_file_reports_a_timeout_instead_of_a_result`). Schema validation against the official MCP 2025-06-18 schema: `scripts/validate-mcp.py` downloads it on first use (not vendored, so the license question stays open) and checks the stdio replies; not run in CI.
 - [x] Client setup docs (Claude Code, Claude Desktop, other MCP clients) (`docs/mcp.md`; Desktop config not yet tested)
 
 ---

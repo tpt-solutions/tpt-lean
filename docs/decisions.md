@@ -60,7 +60,7 @@ A recommendation is not a decision: nothing here is implemented unless it says s
   would need a live server per file for no new facts.
 
 ### Validating MCP messages against the official schema
-- **Status:** not decided. The recommendation is to vendor the schema under whichever of MIT or Apache-2.0 the maintainer chooses; that choice is not made here, so nothing is vendored.
+- **Status:** the check runs without vendoring: `scripts/validate-mcp.py` downloads the official schema on first use, the same way `validate-sarif.py` does for SARIF, and validates the stdio replies (passes on this machine). Vendoring it into the tests would still need the maintainer to choose a license (MIT or Apache-2.0); the recommendation was to vendor under whichever the maintainer picks, and that is not done.
 - **Found:** the official MCP schema (`schema/2025-06-18/schema.json` in modelcontextprotocol/modelcontextprotocol) is reachable. Its LICENSE says the project is moving from MIT to Apache-2.0, and new contributions are Apache-2.0. Other MCP-related files may still be MIT.
 - **Options:** (a) vendor the schema under `crates/tpt-lean-mcp/tests/` with its LICENSE and a NOTICE line, then validate in tests with a validator crate (`jsonschema` is MIT, so it passes `deny.toml`); (b) validate against a schema file fetched only in a manual check, not in the test suite.
 - **Recommendation:** (a), vendoring the 2025-06-18 version under whichever of MIT or Apache-2.0 the maintainer picks. The schema is data, not code, but the choice of license is yours to make.
