@@ -28,9 +28,11 @@ pub fn project_checks(root: &Path, config: std::result::Result<(), String>) -> V
     let tc = adapter::discover_toolchain();
     let cancel = CancelToken::new();
     let policy = adapter::lean_policy(10);
+    // Probe from the project directory so that elan applies the project's pin.
+    let installed = adapter::compat::installed_in(&tc, Some(root), &policy, &cancel).0;
 
     checks.push(match &tc.lean {
-        Some(_) => match adapter::execute(&tc, &LeanCommand::LeanVersion, None, &policy, &cancel) {
+        Some(_) => match adapter::execute(&tc, &LeanCommand::LeanVersion, Some(root), &policy, &cancel) {
             Ok(r) => ProjectCheck {
                 name: "lean",
                 status: "ok",
@@ -84,7 +86,7 @@ pub fn project_checks(root: &Path, config: std::result::Result<(), String>) -> V
                         status: "ok",
                         detail: format!("lean-toolchain pins {t}"),
                     });
-                    checks.push(lean_compat_check(&tc, &t));
+                    checks.push(lean_compat_check(installed.as_deref(), Some(&t)));
                 }
                 None => checks.push(ProjectCheck {
                     name: "toolchain",
@@ -182,7 +184,7 @@ pub fn project_checks(root: &Path, config: std::result::Result<(), String>) -> V
     }
 
     checks.push(config_file_check(root));
-    checks.push(sidecar_check(root));
+    checks.push(sidecar_check(root, installed.as_deref()));
 
     for c in doctor_extensions(root) {
         let status = match c.status {
@@ -238,7 +240,7 @@ fn config_file_check(root: &Path) -> ProjectCheck {
 /// The Lean sidecar used by `index sidecar` and `goals --sidecar`. It comes from
 /// `TPT_LEAN_SIDECAR`, or is built from `lean/tpt-lean-sidecar` when this is a checkout of the
 /// tool itself.
-fn sidecar_check(root: &Path) -> ProjectCheck {
+fn sidecar_check(root: &Path, installed: Option<&str>) -> ProjectCheck {
     if let Some(p) = std::env::var_os("TPT_LEAN_SIDECAR").map(PathBuf::from) {
         return if p.is_file() {
             ProjectCheck {
@@ -263,10 +265,25 @@ fn sidecar_check(root: &Path) -> ProjectCheck {
     }
     let exe = built_sidecar_exe(root);
     if exe.is_file() {
-        ProjectCheck {
-            name: "sidecar",
-            status: "ok",
-            detail: format!("built at {}", exe.display()),
+        // The built binary does not record its Lean version, so compare the sidecar's pin with
+        // the Lean that is installed. A mismatch means the sidecar was built for another Lean.
+        let pin = std::fs::read_to_string(root.join(SIDECAR_SOURCE).join("lean-toolchain"))
+            .ok()
+            .and_then(|t| adapter::compat::pinned_version(&t));
+        match (pin, installed) {
+            (Some(pin), Some(installed)) if pin != installed => ProjectCheck {
+                name: "sidecar",
+                status: "warn",
+                detail: format!(
+                    "built at {}, but the sidecar pins Lean {pin} and Lean {installed} is installed (fix: install Lean {pin} and run `lake -R build` in {SIDECAR_SOURCE})",
+                    exe.display()
+                ),
+            },
+            _ => ProjectCheck {
+                name: "sidecar",
+                status: "ok",
+                detail: format!("built at {}", exe.display()),
+            },
         }
     } else {
         ProjectCheck {
@@ -277,60 +294,96 @@ fn sidecar_check(root: &Path) -> ProjectCheck {
     }
 }
 
-/// Compare the Lean found on PATH with the project's pin and with the versions this release
-/// is tested against. A mismatch is a warning, not a failure: the tools still run.
-fn lean_compat_check(tc: &adapter::Toolchain, pinned_file: &str) -> ProjectCheck {
-    let policy = adapter::lean_policy(10);
-    let installed = tc
-        .lean
-        .as_ref()
-        .and_then(|_| {
-            adapter::execute(tc, &LeanCommand::LeanVersion, None, &policy, &CancelToken::new()).ok()
-        })
-        .and_then(|r| adapter::parse_version(&r.output.stdout));
+/// Compare the installed Lean (probed from the project directory) with the project's
+/// `lean-toolchain` pin and with the versions this release is tested against. A mismatch is a
+/// warning, not a failure: the tools still run. Each warning names the fix.
+///
+/// Pure on purpose: `installed` is the version already read, `pinned_file` the file's text.
+fn lean_compat_check(installed: Option<&str>, pinned_file: Option<&str>) -> ProjectCheck {
     let Some(installed) = installed else {
         return ProjectCheck {
             name: "lean-version",
             status: "warn",
-            detail: "could not read the installed Lean version".into(),
+            detail: "could not read the installed Lean version (fix: run `elan show` and check that lean is on PATH)".into(),
         };
     };
     let mut notes: Vec<String> = Vec::new();
-    if let Some(pinned) = adapter::compat::pinned_version(pinned_file) {
+    let pin_text = pinned_file.map(str::trim).unwrap_or("");
+    if let Some(pinned) = pinned_file.and_then(adapter::compat::pinned_version) {
         if pinned != installed {
             notes.push(format!(
-                "lean on PATH is {installed} but lean-toolchain pins {pinned}"
+                "lean on PATH is {installed} but lean-toolchain pins {pinned} (fix: run `elan toolchain install {pin_text}` and run tpt-lean inside the project, so elan applies the pin; or change lean-toolchain to match the installed version)"
             ));
         }
     }
     let tested = adapter::compat::TESTED_LEAN_VERSIONS.join(", ");
-    let status = match adapter::compat::classify(&installed) {
-        adapter::compat::Compatibility::Tested => "ok",
-        adapter::compat::Compatibility::Newer => {
-            notes.push(format!(
-                "{installed} is newer than the tested versions ({tested}); output may differ"
-            ));
-            "warn"
-        }
-        adapter::compat::Compatibility::Older => {
-            notes.push(format!(
-                "{installed} is older than the tested versions ({tested}); output may differ"
-            ));
-            "warn"
-        }
+    match adapter::compat::classify(installed) {
+        adapter::compat::Compatibility::Tested => {}
+        adapter::compat::Compatibility::Newer => notes.push(format!(
+            "{installed} is newer than the tested versions ({tested}); output may differ"
+        )),
+        adapter::compat::Compatibility::Older => notes.push(format!(
+            "{installed} is older than the tested versions ({tested}); output may differ"
+        )),
         adapter::compat::Compatibility::Between | adapter::compat::Compatibility::Unknown => {
             notes.push(format!("{installed} is not a tested version ({tested})"));
-            "warn"
         }
-    };
-    let detail = if notes.is_empty() {
-        format!("{installed} is a tested version and matches the pin")
+    }
+    if notes.is_empty() {
+        ProjectCheck {
+            name: "lean-version",
+            status: "ok",
+            detail: format!("{installed} is a tested version and matches the pin"),
+        }
     } else {
-        notes.join("; ")
-    };
-    ProjectCheck {
-        name: "lean-version",
-        status: if notes.is_empty() { status } else { "warn" },
-        detail,
+        ProjectCheck {
+            name: "lean-version",
+            status: "warn",
+            detail: notes.join("; "),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_tested_pin_is_ok() {
+        let c = lean_compat_check(Some("4.36.0"), Some("leanprover/lean4:v4.36.0\n"));
+        assert_eq!(c.status, "ok", "{c:?}");
+    }
+
+    #[test]
+    fn mismatch_names_the_fix() {
+        let c = lean_compat_check(Some("4.35.0"), Some("leanprover/lean4:v4.36.0"));
+        assert_eq!(c.status, "warn");
+        assert!(c.detail.contains("pins 4.36.0"), "{}", c.detail);
+        assert!(
+            c.detail
+                .contains("elan toolchain install leanprover/lean4:v4.36.0"),
+            "{}",
+            c.detail
+        );
+    }
+
+    #[test]
+    fn channel_pin_is_not_compared() {
+        let c = lean_compat_check(Some("4.36.0"), Some("leanprover/lean4:stable"));
+        assert_eq!(c.status, "ok", "{c:?}");
+    }
+
+    #[test]
+    fn untested_newer_version_warns_without_pin() {
+        let c = lean_compat_check(Some("4.37.0"), None);
+        assert_eq!(c.status, "warn");
+        assert!(c.detail.contains("newer"), "{}", c.detail);
+    }
+
+    #[test]
+    fn unreadable_version_warns_with_a_fix() {
+        let c = lean_compat_check(None, Some("leanprover/lean4:v4.36.0"));
+        assert_eq!(c.status, "warn");
+        assert!(c.detail.contains("fix:"), "{}", c.detail);
     }
 }

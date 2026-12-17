@@ -86,10 +86,21 @@ pub fn installed(
     policy: &ProcessPolicy,
     cancel: &CancelToken,
 ) -> (Option<String>, Compatibility) {
+    installed_in(toolchain, None, policy, cancel)
+}
+
+/// Like [`installed`], but runs `lean --version` in `cwd`. Run it in a project directory so that
+/// elan applies that project's `lean-toolchain` pin, which is what the project's tools will get.
+pub fn installed_in(
+    toolchain: &Toolchain,
+    cwd: Option<&std::path::Path>,
+    policy: &ProcessPolicy,
+    cancel: &CancelToken,
+) -> (Option<String>, Compatibility) {
     let version = toolchain
         .lean
         .as_ref()
-        .and_then(|_| execute(toolchain, &Command::LeanVersion, None, policy, cancel).ok())
+        .and_then(|_| execute(toolchain, &Command::LeanVersion, cwd, policy, cancel).ok())
         .and_then(|r| parse_version(&r.output.stdout));
     let classification = match &version {
         Some(v) => classify(v),
